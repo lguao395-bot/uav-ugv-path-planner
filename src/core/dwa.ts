@@ -1,4 +1,5 @@
-import { circleCollides, clearanceAt } from "./collision";
+import { clearanceField, type ClearanceField } from "./clearance";
+import { circleCollides } from "./collision";
 import { clamp, dist, wrapAngle } from "./math";
 import type {
   AgentState,
@@ -10,6 +11,9 @@ import type {
   VelocityCommand,
   Waypoint,
 } from "./types";
+
+const CREEP_V = 0.22;
+const LOOKAHEAD_M = 1.1;
 
 function simulateArc(
   pose: { x: number; y: number; theta: number },
@@ -31,10 +35,18 @@ function simulateArc(
   return pts;
 }
 
-function distToPath(x: number, y: number, path: Waypoint[]): number {
-  if (path.length === 0) return 0;
-  let best = Infinity;
-  for (const p of path) best = Math.min(best, dist(x, y, p.x, p.y));
+/** 点到折线的最近投影，返回所在线段、线段内比例与距离。稀疏折线（Theta*、JPS、RRT*）不能只看顶点。 */
+function projectOnPath(x: number, y: number, path: Waypoint[]): { seg: number; t: number; d: number } {
+  let best = { seg: 0, t: 0, d: path.length > 0 ? dist(x, y, path[0].x, path[0].y) : 0 };
+  for (let i = 0; i < path.length - 1; i++) {
+    const a = path[i];
+    const b = path[i + 1];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const t = clamp(((x - a.x) * dx + (y - a.y) * dy) / Math.max(dx * dx + dy * dy, 1e-9), 0, 1);
+    const d = dist(x, y, a.x + dx * t, a.y + dy * t);
+    if (d < best.d) best = { seg: i, t, d };
+  }
   return best;
 }
 
@@ -44,22 +56,43 @@ export function lookaheadPoint(
   lookahead: number,
 ): { x: number; y: number } | null {
   if (path.length === 0) return null;
-  let nearest = 0;
-  let best = Infinity;
-  for (let i = 0; i < path.length; i++) {
-    const d = dist(pose.x, pose.y, path[i].x, path[i].y);
-    if (d < best) {
-      best = d;
-      nearest = i;
+  const near = projectOnPath(pose.x, pose.y, path);
+  let remain = lookahead;
+  for (let i = near.seg; i < path.length - 1; i++) {
+    const a = path[i];
+    const b = path[i + 1];
+    const length = dist(a.x, a.y, b.x, b.y);
+    const from = i === near.seg ? near.t * length : 0;
+    if (length > 1e-9 && length - from >= remain) {
+      const t = (from + remain) / length;
+      return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
     }
-  }
-  let acc = 0;
-  for (let i = nearest; i < path.length - 1; i++) {
-    acc += dist(path[i].x, path[i].y, path[i + 1].x, path[i + 1].y);
-    if (acc >= lookahead) return { x: path[i + 1].x, y: path[i + 1].y };
+    remain -= length - from;
   }
   const g = path[path.length - 1];
   return { x: g.x, y: g.y };
+}
+
+/**
+ * 沿路径取最远的、机体能直线驶达的前视点。窄弯处固定前视距离会把目标放到墙后，
+ * 使控制器一直朝墙转向而停滞。
+ */
+function reachableLookahead(pose: { x: number; y: number }, path: Waypoint[], clearance: ClearanceField, radius: number) {
+  let look = lookaheadPoint(pose, path, LOOKAHEAD_M);
+  const here = clearance.at(pose.x, pose.y);
+  // 已贴近障碍时要求离开过程中间隙逐渐增大，擦着墙平移不算可达。
+  const need = (travel: number) => Math.min(radius + 0.03, here + travel * 0.25);
+  for (let reach = LOOKAHEAD_M; look && reach > -0.1; reach -= 0.15) {
+    look = lookaheadPoint(pose, path, Math.max(reach, 0))!;
+    const d = dist(pose.x, pose.y, look.x, look.y);
+    const n = Math.max(1, Math.ceil(d / 0.06));
+    let free = true;
+    for (let i = 1; i <= n && free; i++) {
+      free = clearance.at(pose.x + ((look.x - pose.x) * i) / n, pose.y + ((look.y - pose.y) * i) / n) >= need((d * i) / n);
+    }
+    if (free) return look;
+  }
+  return look;
 }
 
 function dynamicClearance(
@@ -69,10 +102,11 @@ function dynamicClearance(
   obstacles: DynamicObstacle[],
   others: AgentState[],
   selfId: string,
+  t: number,
 ): number {
   let m = Infinity;
   for (const o of obstacles) {
-    m = Math.min(m, dist(x, y, o.x, o.y) - o.radius - radius);
+    m = Math.min(m, dist(x, y, o.x + o.vx * t, o.y + o.vy * t) - o.radius - radius);
   }
   for (const a of others) {
     if (a.id === selfId) continue;
@@ -100,7 +134,8 @@ export function planDwa(
   cfg: DwaConfig,
 ): LocalPlanResult {
   const goal = agent.goal;
-  const look = lookaheadPoint(agent.pose, path, 1.1) ?? goal;
+  const clearanceOf = clearanceField(grid);
+  const look = reachableLookahead(agent.pose, path, clearanceOf, agent.radius) ?? goal;
   const distGoal = dist(agent.pose.x, agent.pose.y, goal.x, goal.y);
   if (distGoal <= cfg.goalTolerance) {
     return {
@@ -116,11 +151,14 @@ export function planDwa(
     };
   }
 
-  const currentlyColliding = circleCollides(grid, agent.pose.x, agent.pose.y, agent.radius * 0.92);
+  const currentlyColliding = circleCollides(grid, agent.pose.x, agent.pose.y, agent.radius);
   const vNow = agent.twist.linearV;
   const wNow = agent.twist.angularW;
   const vMin = clamp(vNow - cfg.maxAccV * cfg.dt, cfg.minV, cfg.maxV);
-  const vMax = clamp(vNow + cfg.maxAccV * cfg.dt, cfg.minV, cfg.maxV);
+  const face = wrapAngle(Math.atan2(look.y - agent.pose.y, look.x - agent.pose.x) - agent.pose.theta);
+  // 朝向偏差大时先减速转向，否则会以高速大角速度绕着前视点打转。
+  const alignedV = cfg.maxV * Math.max(0.15, Math.cos(face));
+  const vMax = Math.max(vMin, Math.min(clamp(vNow + cfg.maxAccV * cfg.dt, cfg.minV, cfg.maxV), alignedV));
   const wMin = clamp(wNow - cfg.maxAccW * cfg.dt, -cfg.maxW, cfg.maxW);
   const wMax = clamp(wNow + cfg.maxAccW * cfg.dt, -cfg.maxW, cfg.maxW);
 
@@ -138,15 +176,15 @@ export function planDwa(
       let minClear = Infinity;
       for (let i = 0; i < points.length; i++) {
         const p = points[i];
-        if (circleCollides(grid, p.x, p.y, agent.radius * 0.92)) {
+        const staticC = clearanceOf.at(p.x, p.y) - agent.radius;
+        if (staticC < 0 && circleCollides(grid, p.x, p.y, agent.radius)) {
           if (!(currentlyColliding && i < 3)) {
             collision = true;
             minClear = 0;
             break;
           }
         }
-        const staticC = clearanceAt(grid, p.x, p.y) - agent.radius;
-        const dynC = dynamicClearance(p.x, p.y, agent.radius, obstacles, others, agent.id);
+        const dynC = dynamicClearance(p.x, p.y, agent.radius, obstacles, others, agent.id, (i + 1) * cfg.dt);
         minClear = Math.min(minClear, staticC, dynC);
         if (dynC < 0.02) {
           collision = true;
@@ -161,7 +199,7 @@ export function planDwa(
       const before = dist(agent.pose.x, agent.pose.y, look.x, look.y);
       const after = dist(end.x, end.y, look.x, look.y);
       const progress = clamp((before - after) / Math.max(before, 0.2), -0.2, 1);
-      const pathAlign = 0.55 * (1 / (1 + distToPath(end.x, end.y, path))) + 0.45 * Math.max(0, progress);
+      const pathAlign = 0.55 * (1 / (1 + projectOnPath(end.x, end.y, path).d)) + 0.45 * Math.max(0, progress);
       const arc: TrajectoryArc = {
         v,
         w,
@@ -183,15 +221,19 @@ export function planDwa(
 
   if (best) best.winner = true;
   const blocked = !best;
-  const face = wrapAngle(Math.atan2(look.y - agent.pose.y, look.x - agent.pose.x) - agent.pose.theta);
   let command: VelocityCommand = best
     ? { linearV: best.v, angularW: best.w }
     : { linearV: 0, angularW: clamp(face * 1.6, -cfg.maxW, cfg.maxW) };
-  if (best && best.v < 0.04 && dist(agent.pose.x, agent.pose.y, agent.goal.x, agent.goal.y) > cfg.goalTolerance) {
-    command = {
-      linearV: Math.abs(face) < 0.4 ? 0.22 : 0,
-      angularW: clamp(face * 1.8, -cfg.maxW, cfg.maxW),
-    };
+  if (best && best.v < 0.04 && distGoal > cfg.goalTolerance) {
+    // 蠕行脱困也必须通过碰撞检查，否则只允许原地转向。
+    const creepSafe =
+      Math.abs(face) < 0.4 &&
+      simulateArc(agent.pose, CREEP_V, 0, { ...cfg, predictTime: 0.5 }).every(
+        (p, i) =>
+          !circleCollides(grid, p.x, p.y, agent.radius) &&
+          dynamicClearance(p.x, p.y, agent.radius, obstacles, others, agent.id, (i + 1) * cfg.dt) >= 0.02,
+      );
+    command = { linearV: creepSafe ? CREEP_V : 0, angularW: clamp(face * 1.8, -cfg.maxW, cfg.maxW) };
   }
 
   return {

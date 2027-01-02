@@ -97,15 +97,21 @@ function parseAction(raw: unknown, index: number): HighLevelAction | string {
     if (width <= 0.2 || height <= 0.2 || width > 8 || height > 6) {
       return "禁行区尺寸超出安全范围";
     }
-    const nx = clampMapX(x);
-    const ny = clampMapY(y);
-    return {
+    const nx = Math.min(clampMapX(x), MAP_WIDTH_M - 0.8);
+    const ny = Math.min(clampMapY(y), MAP_HEIGHT_M - 0.8);
+    const action: HighLevelAction = {
       type,
       x: nx,
       y: ny,
       width: Math.min(width, MAP_WIDTH_M - 0.4 - nx),
       height: Math.min(height, MAP_HEIGHT_M - 0.4 - ny),
     };
+    if (raw.ceilingM !== undefined) {
+      const ceilingM = asFiniteNumber(raw.ceilingM);
+      if (ceilingM === null || ceilingM < 1 || ceilingM > 120) return "禁飞区升限须在 1–120 m 之间";
+      action.ceilingM = ceilingM;
+    }
+    return action;
   }
 
   if (type === "add_moving_obstacle") {

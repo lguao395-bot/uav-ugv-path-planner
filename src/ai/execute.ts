@@ -22,13 +22,13 @@ export function executeActionPlan(plan: ActionPlan, ctx: ExecuteContext): string
       continue;
     }
     if (action.type === "set_planners") {
-      if (action.global) engine.globalPlanner = action.global;
+      if (action.global) engine.setGlobalPlanner(action.global);
       if (action.local) engine.localPlanner = action.local;
       results.push(`规划器已更新：全局 ${engine.globalPlanner}，局部 ${engine.localPlanner}`);
       continue;
     }
     if (action.type === "add_no_fly_zone") {
-      engine.addNoFlyZone(action.x, action.y, action.width, action.height);
+      engine.addNoFlyZone(action.x, action.y, action.width, action.height, action.ceilingM);
       results.push(engine.statusText);
       continue;
     }
@@ -43,16 +43,17 @@ export function executeActionPlan(plan: ActionPlan, ctx: ExecuteContext): string
       continue;
     }
     if (action.type === "set_start_goal") {
-      if (action.startX !== undefined) engine.start.x = action.startX;
-      if (action.startY !== undefined) engine.start.y = action.startY;
-      if (action.goalX !== undefined) engine.goal.x = action.goalX;
-      if (action.goalY !== undefined) engine.goal.y = action.goalY;
-      engine.resetAgents();
+      if (engine.multiAgent) {
+        results.push("多机任务的起终点由场景预设决定，未修改。请先切换到单机场景");
+        continue;
+      }
+      engine.setStart(action.startX ?? engine.start.x, action.startY ?? engine.start.y);
+      engine.setGoal(action.goalX ?? engine.goal.x, action.goalY ?? engine.goal.y);
       results.push(`起点/终点已更新：S(${engine.start.x.toFixed(1)},${engine.start.y.toFixed(1)}) G(${engine.goal.x.toFixed(1)},${engine.goal.y.toFixed(1)})`);
       continue;
     }
     if (action.type === "run_benchmark") {
-      const rows = runBenchmark(engine.grid, engine.start, engine.goal, engine.config);
+      const rows = runBenchmark(engine.mapForPlanning(), engine.start, engine.goal, engine.config);
       ctx.onBenchmark?.(rows);
       const ranked = rows
         .filter((r) => r.success)

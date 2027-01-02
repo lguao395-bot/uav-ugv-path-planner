@@ -137,20 +137,17 @@ export function inflateGrid(grid: OccupancyGrid, radius: number): OccupancyGrid 
       if (isOccupiedCell(grid, cx, cy)) occupied.push({ cx, cy });
     }
   }
-  const r2 = (radius + grid.resolution * 0.5) ** 2;
+  // 以格边到格边的距离判定：自由格内任意一点到障碍的距离都不小于 radius，
+  // 平滑后的连续轨迹才不会在墙角处侵入机体半径。
   for (const cell of occupied) {
-    const origin = cellToWorld(grid, cell.cx, cell.cy);
-    for (let dy = -rCells - 1; dy <= rCells + 1; dy++) {
-      for (let dx = -rCells - 1; dx <= rCells + 1; dx++) {
+    for (let dy = -rCells; dy <= rCells; dy++) {
+      for (let dx = -rCells; dx <= rCells; dx++) {
         const cx = cell.cx + dx;
         const cy = cell.cy + dy;
         if (!inBounds(out, cx, cy)) continue;
-        const w = cellToWorld(grid, cx, cy);
-        const ddx = w.x - origin.x;
-        const ddy = w.y - origin.y;
-        if (ddx * ddx + ddy * ddy <= r2) {
-          out.data[idx(out, cx, cy)] = OCCUPIED;
-        }
+        const gapX = Math.max(Math.abs(dx) - 1, 0) * grid.resolution;
+        const gapY = Math.max(Math.abs(dy) - 1, 0) * grid.resolution;
+        if (Math.hypot(gapX, gapY) < radius - 1e-9) out.data[idx(out, cx, cy)] = OCCUPIED;
       }
     }
   }

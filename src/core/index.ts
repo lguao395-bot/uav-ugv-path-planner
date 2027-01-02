@@ -2,6 +2,7 @@ export * from "./types";
 export * from "./math";
 export * from "./grid";
 export * from "./collision";
+export * from "./clearance";
 export * from "./heuristic";
 export * from "./neighbors";
 export * from "./astar";

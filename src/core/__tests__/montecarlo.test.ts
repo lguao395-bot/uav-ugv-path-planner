@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { generateRandomMap, meanStd, runMonteCarlo } from "../montecarlo";
+import { generateRandomMap, meanStd, runMonteCarlo, runMonteCarloAsync, type MonteCarloReport } from "../montecarlo";
+import { DEFAULT_PLANNER_CONFIG } from "../types";
 
 describe("monte carlo batch runner", () => {
   it("computes mean and population standard deviation", () => {
@@ -37,4 +38,18 @@ describe("monte carlo batch runner", () => {
     expect(new Set(lengths.map((v) => v.toFixed(2))).size).toBeGreaterThan(1);
     expect(report.rows.find((row) => row.algorithm === "A*")?.successRate).toBeGreaterThan(0.7);
   }, 60000);
+
+  it("honours the configured RRT* iteration budget instead of capping it", () => {
+    const withBudget = (maxIterations: number) => ({ ...DEFAULT_PLANNER_CONFIG, rrt: { ...DEFAULT_PLANNER_CONFIG.rrt, maxIterations } });
+    const nodes = (n: number) => runMonteCarlo(7, 4, withBudget(n)).rows.find((r) => r.algorithm === "RRT*")!.expandedNodes.mean;
+    expect(nodes(1500)).toBeGreaterThan(nodes(420) * 1.5);
+  });
+
+  it("gives identical results through the async runner", async () => {
+    const strip = (r: MonteCarloReport) => r.samples.map((s) => ({ ...s, computeTimeMs: 0 }));
+    const progress: number[] = [];
+    const report = await runMonteCarloAsync(11, 3, DEFAULT_PLANNER_CONFIG, (done) => progress.push(done));
+    expect(progress).toEqual([1, 2, 3]);
+    expect(strip(report)).toEqual(strip(runMonteCarlo(11, 3)));
+  });
 });

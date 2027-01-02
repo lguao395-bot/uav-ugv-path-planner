@@ -1,4 +1,5 @@
 import { createGrid, fillRect, inflateGrid, isOccupiedCell, setOccupied, worldToCell } from "./grid";
+import { mulberry32 } from "./math";
 import { maxCurvature, pathLength } from "./metrics";
 import { planAndSmooth } from "./planner";
 import type { GlobalPlannerKind, OccupancyGrid, PlannerConfig } from "./types";
@@ -32,18 +33,9 @@ export interface MonteCarloRow {
 export interface MonteCarloReport {
   seed: number;
   maps: number;
+  rrtMaxIterations: number;
   samples: MonteCarloSample[];
   rows: MonteCarloRow[];
-}
-
-function mulberry32(seed: number): () => number {
-  let t = seed >>> 0;
-  return () => {
-    t += 0x6d2b79f5;
-    let r = Math.imul(t ^ (t >>> 15), 1 | t);
-    r ^= r + Math.imul(r ^ (r >>> 7), 61 | r);
-    return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
-  };
 }
 
 export function meanStd(values: number[]): StatSummary {
@@ -119,39 +111,54 @@ function mapConnected(grid: OccupancyGrid, start: { x: number; y: number }, goal
 
 const ALGORITHMS: GlobalPlannerKind[] = ["astar", "thetastar", "jps", "rrtstar"];
 
+function runOnMap(mapSeed: number, config: PlannerConfig): MonteCarloSample[] {
+  const grid = generateRandomMap(mapSeed);
+  const start = { x: 1.3, y: grid.height * grid.resolution * 0.5, theta: 0 };
+  const goal = { x: grid.width * grid.resolution - 1.3, y: grid.height * grid.resolution * 0.5 };
+  return ALGORITHMS.map((kind) => {
+    const cfg = { ...config, inflate: true, rrt: { ...config.rrt, seed: mapSeed } };
+    const result = planAndSmooth(kind, grid, start, goal, cfg, true);
+    const path = result.path;
+    return {
+      seed: mapSeed,
+      algorithm: result.raw.trace.algorithm,
+      success: result.raw.success && path.length > 1,
+      computeTimeMs: result.raw.trace.computeTimeMs,
+      pathLength: path.length > 1 ? pathLength(path) : 0,
+      expandedNodes: result.raw.trace.expanded || result.raw.trace.samples,
+      smoothness: path.length > 2 ? maxCurvature(path) : 0,
+    };
+  });
+}
+
 export function runMonteCarlo(
   seed = 2026,
   maps = 20,
   config: PlannerConfig = DEFAULT_PLANNER_CONFIG,
 ): MonteCarloReport {
   const samples: MonteCarloSample[] = [];
-  const mcConfig: PlannerConfig = {
-    ...config,
-    inflate: true,
-    rrt: { ...config.rrt, maxIterations: Math.min(config.rrt.maxIterations, 420) },
-  };
+  for (let i = 0; i < maps; i++) samples.push(...runOnMap(seed + i * 97, config));
+  return summarize(seed, maps, config, samples);
+}
 
+/** 每张地图之间让出主线程，界面可以刷新进度；结果与 runMonteCarlo 一致。 */
+export async function runMonteCarloAsync(
+  seed: number,
+  maps: number,
+  config: PlannerConfig,
+  onProgress: (done: number, total: number) => void,
+): Promise<MonteCarloReport> {
+  const frozen = structuredClone(config);
+  const samples: MonteCarloSample[] = [];
   for (let i = 0; i < maps; i++) {
-    const mapSeed = seed + i * 97;
-    const grid = generateRandomMap(mapSeed);
-    const start = { x: 1.3, y: grid.height * grid.resolution * 0.5, theta: 0 };
-    const goal = { x: grid.width * grid.resolution - 1.3, y: grid.height * grid.resolution * 0.5 };
-    for (const kind of ALGORITHMS) {
-      const cfg = kind === "rrtstar" ? { ...mcConfig, rrt: { ...mcConfig.rrt, seed: mapSeed } } : mcConfig;
-      const result = planAndSmooth(kind, grid, start, goal, cfg, true);
-      const path = result.path;
-      samples.push({
-        seed: mapSeed,
-        algorithm: result.raw.trace.algorithm,
-        success: result.raw.success && path.length > 1,
-        computeTimeMs: result.raw.trace.computeTimeMs,
-        pathLength: path.length > 1 ? pathLength(path) : 0,
-        expandedNodes: result.raw.trace.expanded || result.raw.trace.samples,
-        smoothness: path.length > 2 ? maxCurvature(path) : 0,
-      });
-    }
+    samples.push(...runOnMap(seed + i * 97, frozen));
+    onProgress(i + 1, maps);
+    await new Promise((resolve) => setTimeout(resolve, 0));
   }
+  return summarize(seed, maps, frozen, samples);
+}
 
+function summarize(seed: number, maps: number, config: PlannerConfig, samples: MonteCarloSample[]): MonteCarloReport {
   const labels: Record<GlobalPlannerKind, string> = {
     astar: "A*",
     thetastar: "Theta*",
@@ -172,5 +179,5 @@ export function runMonteCarlo(
     };
   });
 
-  return { seed, maps, samples, rows };
+  return { seed, maps, rrtMaxIterations: config.rrt.maxIterations, samples, rows };
 }

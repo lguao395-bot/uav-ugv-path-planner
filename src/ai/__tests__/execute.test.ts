@@ -41,15 +41,31 @@ describe("high-level executor", () => {
 
   it("adds a no-fly zone on the current map", () => {
     const engine = new SimEngine("warehouse");
-    const before = engine.grid.data.reduce((n, v) => n + (v >= 50 ? 1 : 0), 0);
+    const before = engine.mapForPlanning().data.reduce((n, v) => n + (v >= 50 ? 1 : 0), 0);
     executeActionPlan(
       {
         summary: "zone",
-        actions: [{ type: "add_no_fly_zone", x: 8.8, y: 5.2, width: 2.4, height: 1.8 }],
+        actions: [{ type: "add_no_fly_zone", x: 8.8, y: 5.2, width: 2.4, height: 1.8, ceilingM: 18 }],
       },
       { engine },
     );
-    const after = engine.grid.data.reduce((n, v) => n + (v >= 50 ? 1 : 0), 0);
+    const after = engine.mapForPlanning().data.reduce((n, v) => n + (v >= 50 ? 1 : 0), 0);
     expect(after).toBeGreaterThan(before);
+    expect(engine.noFlyZones[0].ceilingM).toBe(18);
+  });
+
+  it("carries the no-fly ceiling from Chinese text through validation", () => {
+    const checked = validateActionPlan(parseOfflineCommand("在地图中央划定禁飞区，升限 20 米"));
+    expect(checked.ok && checked.plan.actions[0]).toMatchObject({ type: "add_no_fly_zone", ceilingM: 20 });
+    const bad = validateActionPlan({ actions: [{ type: "add_no_fly_zone", x: 5, y: 5, width: 1, height: 1, ceilingM: -3 }] });
+    expect(bad.ok).toBe(false);
+  });
+
+  it("understands planner names and generic comparisons offline", () => {
+    expect(parseOfflineCommand("切换到动态障碍场景，用 JPS 规划并启动")?.actions[1]).toMatchObject({ global: "jps", local: "dwa" });
+    expect(parseOfflineCommand("用 Theta* 规划")?.actions).toEqual([{ type: "set_planners", global: "thetastar" }, { type: "start_sim" }]);
+    expect(parseOfflineCommand("对比所有算法")?.actions).toEqual([{ type: "run_benchmark" }]);
+    expect(parseOfflineCommand("开启 U 型陷阱对比 APF 和 DWA")?.actions[0]).toMatchObject({ preset: "utrap" });
+    expect(parseOfflineCommand("对比 A* 和 RRT* 哪种路线更短")?.actions).toEqual([{ type: "run_benchmark" }]);
   });
 });

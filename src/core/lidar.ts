@@ -75,6 +75,8 @@ export function applyLidarToKnown(known: OccupancyGrid, truth: OccupancyGrid, sc
     const cell = worldToCell(known, x, y);
     if (!inBounds(known, cell.cx, cell.cy)) return;
     const i = idx(known, cell.cx, cell.cy);
+    // 射线擦过障碍格边缘时不能把它清成空闲，否则地图会逐帧闪烁并触发无休止的重规划。
+    if (!occupied && truth.data[i] >= 50) return;
     const next = occupied ? OCCUPIED : FREE;
     if (known.data[i] === next) return;
     if (known.data[i] === UNKNOWN) {

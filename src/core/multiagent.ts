@@ -167,17 +167,19 @@ export function planPrioritized(
   grid: OccupancyGrid,
   agents: AgentState[],
   config: PlannerConfig,
+  /** 各机可用空域不同时（如禁飞区升限）提供该机专属地图，尺寸须与 grid 相同。 */
+  gridFor: (agent: AgentState) => OccupancyGrid = () => grid,
 ): MultiAgentPlan {
   const t0 = nowMs();
-  const work = planningGrid(grid, config.robotRadius, config.inflate);
   const ordered = [...agents].sort((a, b) => a.priority - b.priority);
   const table = new Map<string, string>();
   const paths: Record<string, TimedWaypoint[]> = {};
   const traces: Record<string, SearchTrace> = {};
-  const maxT = Math.max(80, (work.width + work.height) * 4);
+  const maxT = Math.max(80, (grid.width + grid.height) * 4);
   let success = true;
 
   for (const agent of ordered) {
+    const work = planningGrid(gridFor(agent), config.robotRadius, config.inflate);
     const s = worldToCell(work, agent.pose.x, agent.pose.y);
     const g = worldToCell(work, agent.goal.x, agent.goal.y);
     const planned = spaceTimeAStar(work, s, g, table, agent.id, maxT);

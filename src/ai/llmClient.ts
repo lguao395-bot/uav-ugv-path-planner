@@ -9,7 +9,7 @@ JSON 格式：
 actions 中每条必须是以下类型之一：
 - {"type":"switch_preset","preset":"warehouse"|"utrap"|"dynamic"|"intersection"}
 - {"type":"set_planners","global":"astar"|"thetastar"|"jps"|"rrtstar","local":"dwa"|"apf"}
-- {"type":"add_no_fly_zone","x":number,"y":number,"width":number,"height":number}
+- {"type":"add_no_fly_zone","x":number,"y":number,"width":number,"height":number,"ceilingM":number}（ceilingM 为升限米数，可省略）
 - {"type":"add_moving_obstacle","ax":number,"ay":number,"bx":number,"by":number,"speed":number,"radius":number}
 - {"type":"set_start_goal","startX":number,"startY":number,"goalX":number,"goalY":number}
 - {"type":"run_benchmark"}

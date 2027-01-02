@@ -201,7 +201,7 @@ function intersection(): Scenario {
   return {
     id: "intersection",
     name: "多机交叉路口配送",
-    blurb: "6 架无人机 / 无人车同时穿越十字路口，优先级时空规划 + ORCA 局部避让，目标碰撞计数为 0。",
+    blurb: "6 架无人机 / 无人车同时穿越十字路口，优先级时空规划 + 简化互惠让行，目标碰撞计数为 0。",
     grid,
     start: { x: agents[0].x, y: agents[0].y, theta: agents[0].theta },
     goal: { x: agents[0].gx, y: agents[0].gy },

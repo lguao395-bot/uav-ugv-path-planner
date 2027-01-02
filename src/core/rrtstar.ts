@@ -1,5 +1,5 @@
-import { segmentFree, circleCollides } from "./collision";
-import { planningGrid, worldHeight, worldWidth } from "./grid";
+import { pointOccupied, segmentFree } from "./collision";
+import { cellToWorld, nearestFreeCell, planningGrid, worldHeight, worldWidth } from "./grid";
 import { dist, mulberry32, nowMs } from "./math";
 import type {
   OccupancyGrid,
@@ -51,10 +51,25 @@ function nearIndices(nodes: TreeNode[], x: number, y: number, radius: number): n
   return out;
 }
 
-function freePoint(grid: OccupancyGrid, x: number, y: number, radius: number): boolean {
+function freePoint(grid: OccupancyGrid, x: number, y: number): boolean {
   if (x < grid.origin.x || y < grid.origin.y) return false;
   if (x > grid.origin.x + worldWidth(grid) || y > grid.origin.y + worldHeight(grid)) return false;
-  return !circleCollides(grid, x, y, radius * 0.35);
+  return !pointOccupied(grid, x, y);
+}
+
+/** 改接父节点并把代价变化传给整棵子树；否则后续选父节点会用到过期的代价。 */
+function reparent(nodes: TreeNode[], children: number[][], index: number, parent: number, cost: number): void {
+  const siblings = children[nodes[index].parent];
+  siblings.splice(siblings.indexOf(index), 1);
+  children[parent].push(index);
+  nodes[index].parent = parent;
+  const delta = cost - nodes[index].cost;
+  const stack = [index];
+  while (stack.length > 0) {
+    const i = stack.pop()!;
+    nodes[i].cost += delta;
+    stack.push(...children[i]);
+  }
 }
 
 export function planRrtStar(
@@ -67,15 +82,23 @@ export function planRrtStar(
   const work = planningGrid(grid, config.robotRadius, config.inflate);
   const steps: SearchStep[] = [];
   const rng = mulberry32(config.rrt.seed);
-  const nodes: TreeNode[] = [{ x: start.x, y: start.y, parent: -1, cost: 0 }];
+  // 与栅格规划器一致：载具贴近障碍、落在膨胀区内时，从最近的自由格出发脱离。
+  const startFree = freePoint(work, start.x, start.y);
+  const escape = startFree ? null : nearestFreeCell(work, start.x, start.y);
+  const root = escape ? cellToWorld(work, escape.cx, escape.cy) : { x: start.x, y: start.y };
+  const nodes: TreeNode[] = [{ x: root.x, y: root.y, parent: -1, cost: 0 }];
   steps.push({ kind: "tree", x: start.x, y: start.y });
 
   const w = worldWidth(work);
   const h = worldHeight(work);
-  let goalIndex = -1;
+  const children: number[][] = [[]];
+  // 终点单独记录，不进入树，避免被当作普通节点继续生长。
+  const goalNodes: number[] = [];
+  let goalParent = -1;
+  let goalCost = Infinity;
   let samples = 0;
 
-  if (!freePoint(work, start.x, start.y, config.robotRadius) || !freePoint(work, goal.x, goal.y, config.robotRadius)) {
+  if (!freePoint(work, root.x, root.y) || !freePoint(work, goal.x, goal.y)) {
     return {
       path: [],
       success: false,
@@ -100,7 +123,7 @@ export function planRrtStar(
 
     const ni = nearestIndex(nodes, sx, sy);
     const steered = steer(nodes[ni], sx, sy, config.rrt.stepSize);
-    if (!freePoint(work, steered.x, steered.y, config.robotRadius)) continue;
+    if (!freePoint(work, steered.x, steered.y)) continue;
     if (!segmentFree(work, nodes[ni].x, nodes[ni].y, steered.x, steered.y)) continue;
 
     const near = nearIndices(nodes, steered.x, steered.y, config.rrt.rewireRadius);
@@ -116,6 +139,8 @@ export function planRrtStar(
 
     const newIndex = nodes.length;
     nodes.push({ x: steered.x, y: steered.y, parent: bestParent, cost: bestCost });
+    children.push([]);
+    children[bestParent].push(newIndex);
     steps.push({
       kind: "tree",
       x: nodes[bestParent].x,
@@ -128,8 +153,7 @@ export function planRrtStar(
       if (j === bestParent) continue;
       const c = bestCost + dist(steered.x, steered.y, nodes[j].x, nodes[j].y);
       if (c + 1e-9 < nodes[j].cost && segmentFree(work, steered.x, steered.y, nodes[j].x, nodes[j].y)) {
-        nodes[j].parent = newIndex;
-        nodes[j].cost = c;
+        reparent(nodes, children, j, newIndex, c);
         steps.push({
           kind: "rewire",
           x: steered.x,
@@ -140,40 +164,34 @@ export function planRrtStar(
       }
     }
 
-    if (dist(steered.x, steered.y, goal.x, goal.y) <= config.rrt.goalRadius) {
-      if (segmentFree(work, steered.x, steered.y, goal.x, goal.y)) {
-        const gCost = bestCost + dist(steered.x, steered.y, goal.x, goal.y);
-        if (goalIndex < 0) {
-          goalIndex = nodes.length;
-          nodes.push({ x: goal.x, y: goal.y, parent: newIndex, cost: gCost });
-          steps.push({ kind: "tree", x: steered.x, y: steered.y, x2: goal.x, y2: goal.y });
-        } else if (gCost < nodes[goalIndex].cost) {
-          nodes[goalIndex].parent = newIndex;
-          nodes[goalIndex].cost = gCost;
-          steps.push({ kind: "rewire", x: steered.x, y: steered.y, x2: goal.x, y2: goal.y });
-        }
-      }
+    if (
+      dist(steered.x, steered.y, goal.x, goal.y) <= config.rrt.goalRadius &&
+      segmentFree(work, steered.x, steered.y, goal.x, goal.y)
+    ) {
+      goalNodes.push(newIndex);
+      if (goalNodes.length === 1) steps.push({ kind: "tree", x: steered.x, y: steered.y, x2: goal.x, y2: goal.y });
     }
   }
 
-  if (goalIndex < 0) {
+  if (goalNodes.length === 0) {
     // 最后尝试把最近节点连到目标
     const ni = nearestIndex(nodes, goal.x, goal.y);
     if (
       dist(nodes[ni].x, nodes[ni].y, goal.x, goal.y) <= config.rrt.stepSize * 1.8 &&
       segmentFree(work, nodes[ni].x, nodes[ni].y, goal.x, goal.y)
     ) {
-      goalIndex = nodes.length;
-      nodes.push({
-        x: goal.x,
-        y: goal.y,
-        parent: ni,
-        cost: nodes[ni].cost + dist(nodes[ni].x, nodes[ni].y, goal.x, goal.y),
-      });
+      goalNodes.push(ni);
+    }
+  }
+  for (const i of goalNodes) {
+    const c = nodes[i].cost + dist(nodes[i].x, nodes[i].y, goal.x, goal.y);
+    if (c < goalCost) {
+      goalCost = c;
+      goalParent = i;
     }
   }
 
-  if (goalIndex < 0) {
+  if (goalParent < 0) {
     return {
       path: [],
       success: false,
@@ -189,13 +207,14 @@ export function planRrtStar(
     };
   }
 
-  const path: Waypoint[] = [];
-  for (let i = goalIndex; i >= 0; i = nodes[i].parent) {
+  const path: Waypoint[] = [{ x: goal.x, y: goal.y }];
+  for (let i = goalParent; i >= 0; i = nodes[i].parent) {
     path.push({ x: nodes[i].x, y: nodes[i].y });
     steps.push({ kind: "path", x: nodes[i].x, y: nodes[i].y });
     if (nodes[i].parent < 0) break;
   }
   path.reverse();
+  if (escape) path.unshift({ x: start.x, y: start.y });
 
   const trace: SearchTrace = {
     algorithm: "RRT*",

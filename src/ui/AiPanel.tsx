@@ -38,7 +38,7 @@ export function AiPanel({ engine, onBenchmark, onChanged }: AiPanelProps) {
         : [decision.error ?? "未执行"];
       setLogs((prev) => [
         {
-          id: `${Date.now()}`,
+          id: crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`,
           utterance: command,
           source: decision.source,
           plan: decision.plan,
@@ -153,10 +153,10 @@ export function AiPanel({ engine, onBenchmark, onChanged }: AiPanelProps) {
             {logs.map((log) => (
               <article key={log.id}>
                 <div>指令：{log.utterance}</div>
-                <div>来源：{log.source}</div>
+                <div>来源：{log.source === "llm" ? "云端模型" : log.source === "offline" ? "离线解析" : "离线兜底"}</div>
                 <pre>{log.plan ? JSON.stringify(log.plan, null, 2) : log.validationError}</pre>
-                {log.results.map((line) => (
-                  <div key={line}>{line}</div>
+                {log.results.map((line, i) => (
+                  <div key={i}>{line}</div>
                 ))}
               </article>
             ))}

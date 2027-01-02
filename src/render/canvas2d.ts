@@ -1,5 +1,5 @@
 import { cellToWorld, isOccupiedCell, worldHeight, worldWidth } from "../core/grid";
-import type { SearchStep } from "../core/types";
+import type { SearchStep, SearchTrace } from "../core/types";
 import type { EngineSnapshot } from "../sim/engine";
 
 export interface ViewTransform {
@@ -34,6 +34,13 @@ interface Palette {
   label: string;
   hud: string;
   hudText: string;
+  heading: string;
+  force: string;
+  trail: string;
+  collisionArc: string;
+  tree: string;
+  start: string;
+  goal: string;
 }
 
 const LIGHT: Palette = {
@@ -58,29 +65,53 @@ const LIGHT: Palette = {
   label: "#0f172a",
   hud: "rgba(255,255,255,0.88)",
   hudText: "#334155",
+  heading: "#0f172a",
+  force: "#0f172a",
+  trail: "rgba(100, 116, 139, 0.55)",
+  collisionArc: "rgba(225, 29, 72, 0.18)",
+  tree: "rgba(37, 99, 235, 0.35)",
+  start: "#059669",
+  goal: "#d97706",
 };
 
 const DARK: Palette = {
-  ...LIGHT,
   bg: "#070b14",
-  freeA: "#0b1220",
-  freeB: "#0d1626",
-  obstacle: "#475569",
-  obstacleEdge: "#1e293b",
+  freeA: "#0f1a2e",
+  freeB: "#122036",
+  obstacle: "#64748b",
+  obstacleEdge: "#94a3b8",
   fog: "rgba(51, 65, 85, 0.72)",
+  raw: "#a5b4fc",
+  path: "#34d399",
+  open: "rgba(56, 189, 248, 0.3)",
+  closed: "rgba(52, 211, 153, 0.26)",
+  jump: "rgba(45, 212, 191, 0.3)",
+  dwa: "rgba(94, 234, 212, 0.3)",
+  winner: "#6ee7b7",
+  obstacleDyn: "#fbbf24",
+  halo: "rgba(251, 191, 36, 0.2)",
+  nofly: "#fb7185",
+  lidar: "rgba(56, 189, 248, 0.2)",
+  hit: "#7dd3fc",
   label: "#e2e8f0",
-  hud: "rgba(15,23,42,0.78)",
+  hud: "rgba(15, 23, 42, 0.86)",
   hudText: "#cbd5e1",
+  heading: "#f8fafc",
+  force: "#f8fafc",
+  trail: "rgba(148, 163, 184, 0.6)",
+  collisionArc: "rgba(251, 113, 133, 0.24)",
+  tree: "rgba(96, 165, 250, 0.45)",
+  start: "#34d399",
+  goal: "#fbbf24",
 };
 
-export function makeTransform(canvas: HTMLCanvasElement, snap: EngineSnapshot): ViewTransform {
-  const pad = 18;
+/** width / height 为 CSS 像素；清晰度由 renderCanvas2D 的 dpr 缩放负责。 */
+export function makeTransform(width: number, height: number, snap: EngineSnapshot): ViewTransform {
+  const pad = Math.min(18, width * 0.03);
   const ww = worldWidth(snap.grid);
   const wh = worldHeight(snap.grid);
-  const scale = Math.min((canvas.width - pad * 2) / ww, (canvas.height - pad * 2) / wh);
-  const ox = (canvas.width - ww * scale) / 2;
-  const oy = (canvas.height - wh * scale) / 2;
-  return { scale, ox, oy, width: canvas.width, height: canvas.height };
+  const scale = Math.max(1, Math.min((width - pad * 2) / ww, (height - pad * 2) / wh));
+  return { scale, ox: (width - ww * scale) / 2, oy: (height - wh * scale) / 2, width, height };
 }
 
 export function worldToScreen(t: ViewTransform, snap: EngineSnapshot, x: number, y: number): { x: number; y: number } {
@@ -165,28 +196,58 @@ function drawGrid(ctx: CanvasRenderingContext2D, snap: EngineSnapshot, t: ViewTr
   }
 }
 
-function collectVisibleSteps(snap: EngineSnapshot): SearchStep[] {
-  const steps: SearchStep[] = [];
-  let remain = snap.searchCursor;
-  for (const trace of snap.traces) {
-    const take = Math.min(remain, trace.steps.length);
-    for (let i = 0; i < take; i++) steps.push(trace.steps[i]);
-    remain -= take;
-    if (remain <= 0) break;
-  }
-  return steps;
+/** 静态栅格只在内容、缩放或主题变化时重画，其余帧直接贴图。 */
+interface Layer {
+  key: string;
+  canvas: HTMLCanvasElement;
 }
 
-function drawSearch(ctx: CanvasRenderingContext2D, snap: EngineSnapshot, t: ViewTransform, pal: Palette): void {
-  if (snap.phase === "idle") return;
-  const steps = collectVisibleSteps(snap);
+interface SearchLayer extends Layer {
+  traces: SearchTrace[];
+  cursor: number;
+}
+
+const gridLayers = new WeakMap<HTMLCanvasElement, Layer>();
+const searchLayers = new WeakMap<HTMLCanvasElement, SearchLayer>();
+
+function layerContext(canvas: HTMLCanvasElement, like: HTMLCanvasElement, dpr: number): CanvasRenderingContext2D | null {
+  canvas.width = like.width;
+  canvas.height = like.height;
+  const ctx = canvas.getContext("2d");
+  ctx?.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return ctx;
+}
+
+function gridHash(data: Int8Array): number {
+  let hash = 2166136261;
+  for (let i = 0; i < data.length; i++) hash = Math.imul(hash ^ (data[i] + 128), 16777619);
+  return hash;
+}
+
+function viewKey(t: ViewTransform, dpr: number, theme: CanvasTheme): string {
+  return `${t.width}x${t.height}@${dpr}:${t.scale}:${theme}`;
+}
+
+function gridLayer(main: HTMLCanvasElement, snap: EngineSnapshot, t: ViewTransform, pal: Palette, dpr: number, theme: CanvasTheme) {
+  const key = `${viewKey(t, dpr, theme)}:${snap.exploration}:${gridHash(snap.grid.data)}`;
+  const cached = gridLayers.get(main);
+  if (cached?.key === key) return cached.canvas;
+  const layer: Layer = { key, canvas: cached?.canvas ?? document.createElement("canvas") };
+  const ctx = layerContext(layer.canvas, main, dpr);
+  if (ctx) drawGrid(ctx, snap, t, pal);
+  gridLayers.set(main, layer);
+  return layer.canvas;
+}
+
+function drawSteps(ctx: CanvasRenderingContext2D, steps: SearchStep[], from: number, to: number, snap: EngineSnapshot, t: ViewTransform, pal: Palette): void {
   const cell = snap.grid.resolution * t.scale;
-  for (const s of steps) {
+  for (let i = from; i < to; i++) {
+    const s = steps[i];
     if (s.kind === "tree" || s.kind === "rewire") {
       if (s.x2 === undefined || s.y2 === undefined) continue;
       const a = worldToScreen(t, snap, s.x, s.y);
       const b = worldToScreen(t, snap, s.x2, s.y2);
-      ctx.strokeStyle = s.kind === "rewire" ? "#d97706" : "rgba(37,99,235,0.35)";
+      ctx.strokeStyle = s.kind === "rewire" ? pal.goal : pal.tree;
       ctx.lineWidth = s.kind === "rewire" ? 1.6 : 1;
       ctx.beginPath();
       ctx.moveTo(a.x, a.y);
@@ -200,14 +261,38 @@ function drawSearch(ctx: CanvasRenderingContext2D, snap: EngineSnapshot, t: View
       ctx.fillRect(p.x - 1.5, p.y - 1.5, 3, 3);
       continue;
     }
+    if (s.kind !== "open" && s.kind !== "closed" && s.kind !== "jump") continue;
     const w = cellToWorld(snap.grid, s.x, s.y);
     const p = worldToScreen(t, snap, w.x - snap.grid.resolution / 2, w.y + snap.grid.resolution / 2);
-    if (s.kind === "open") ctx.fillStyle = pal.open;
-    else if (s.kind === "closed") ctx.fillStyle = pal.closed;
-    else if (s.kind === "jump") ctx.fillStyle = pal.jump;
-    else continue;
+    // 同一格会被反复访问，先清除再填色，只显示最新状态。
+    ctx.clearRect(p.x, p.y, cell, cell);
+    ctx.fillStyle = s.kind === "open" ? pal.open : s.kind === "closed" ? pal.closed : pal.jump;
     ctx.fillRect(p.x, p.y, cell, cell);
   }
+}
+
+/** 搜索动画增量绘制：多机时空搜索有十几万步，逐帧全部重画会掉帧。 */
+function searchLayer(main: HTMLCanvasElement, snap: EngineSnapshot, t: ViewTransform, pal: Palette, dpr: number, theme: CanvasTheme) {
+  const key = viewKey(t, dpr, theme);
+  let layer = searchLayers.get(main);
+  const ctxOf = (c: HTMLCanvasElement) => c.getContext("2d");
+  if (!layer || layer.key !== key || layer.traces !== snap.traces || layer.cursor > snap.searchCursor) {
+    layer = { key, traces: snap.traces, cursor: 0, canvas: layer?.canvas ?? document.createElement("canvas") };
+    layerContext(layer.canvas, main, dpr);
+    searchLayers.set(main, layer);
+  }
+  const ctx = ctxOf(layer.canvas);
+  if (ctx && layer.cursor < snap.searchCursor) {
+    let base = 0;
+    for (const trace of snap.traces) {
+      const from = Math.max(0, layer.cursor - base);
+      const to = Math.min(trace.steps.length, snap.searchCursor - base);
+      if (from < to) drawSteps(ctx, trace.steps, from, to, snap, t, pal);
+      base += trace.steps.length;
+    }
+    layer.cursor = snap.searchCursor;
+  }
+  return layer.canvas;
 }
 
 function drawPath(
@@ -302,10 +387,10 @@ function drawLidar(ctx: CanvasRenderingContext2D, snap: EngineSnapshot, t: ViewT
   }
 }
 
-function drawWind(ctx: CanvasRenderingContext2D, snap: EngineSnapshot, pal: Palette, canvas: HTMLCanvasElement): void {
+function drawWind(ctx: CanvasRenderingContext2D, snap: EngineSnapshot, pal: Palette, width: number): void {
   if (snap.mode !== "uav") return;
-  const cx = canvas.width - 54;
-  const cy = 78;
+  const cx = width - 46;
+  const cy = snap.rtlAlert ? 92 : 46;
   ctx.fillStyle = pal.hud;
   ctx.beginPath();
   ctx.arc(cx, cy, 28, 0, Math.PI * 2);
@@ -322,7 +407,14 @@ function drawWind(ctx: CanvasRenderingContext2D, snap: EngineSnapshot, pal: Pale
   ctx.stroke();
   ctx.fillStyle = pal.hudText;
   ctx.font = "10px ui-sans-serif, system-ui";
-  ctx.fillText(`${snap.wind.speed.toFixed(1)} m/s`, cx - 16, cy + 42);
+  const wx = cx + Math.cos(rad) * len;
+  const wy = cy - Math.sin(rad) * len;
+  ctx.beginPath();
+  ctx.arc(wx, wy, 3, 0, Math.PI * 2);
+  ctx.fillStyle = "#2563eb";
+  ctx.fill();
+  ctx.fillStyle = pal.hudText;
+  ctx.fillText(`风 ${snap.wind.speed.toFixed(1)} m/s`, cx - 26, cy + 42);
 }
 
 function drawRobot(
@@ -335,6 +427,7 @@ function drawRobot(
   radius: number,
   color: string,
   uav: boolean,
+  pal: Palette,
 ): void {
   const p = worldToScreen(t, snap, x, y);
   const r = radius * t.scale;
@@ -368,8 +461,8 @@ function drawRobot(
     ctx.beginPath();
     ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = "#0f172a";
-    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = pal.heading;
+    ctx.lineWidth = 1.8;
     ctx.beginPath();
     ctx.moveTo(p.x, p.y);
     ctx.lineTo(p.x + Math.cos(theta) * r * 1.5, p.y - Math.sin(theta) * r * 1.5);
@@ -377,29 +470,62 @@ function drawRobot(
   }
 }
 
-export function renderCanvas2D(canvas: HTMLCanvasElement, snap: EngineSnapshot, theme: CanvasTheme = "light"): ViewTransform {
+/** 底部或顶部提示条：宽度随文字自适应，超宽时按可用宽度换行。 */
+function drawBanner(ctx: CanvasRenderingContext2D, text: string, width: number, height: number, place: "top" | "bottom"): void {
+  ctx.font = "13px ui-sans-serif, system-ui";
+  const maxText = Math.max(60, width - 48);
+  const lines: string[] = [];
+  let line = "";
+  for (const ch of text) {
+    if (line && ctx.measureText(line + ch).width > maxText) {
+      lines.push(line);
+      line = "";
+    }
+    line += ch;
+  }
+  lines.push(line);
+  const w = Math.max(...lines.map((l) => ctx.measureText(l).width)) + 24;
+  const h = lines.length * 18 + 14;
+  const x = place === "top" ? (width - w) / 2 : 12;
+  const y = place === "top" ? 12 : height - h - 12;
+  ctx.fillStyle = "rgba(190, 18, 60, 0.94)";
+  roundRect(ctx, x, y, w, h, 9);
+  ctx.fill();
+  ctx.fillStyle = "#fff";
+  lines.forEach((l, i) => ctx.fillText(l, x + 12, y + 20 + i * 18));
+}
+
+export function renderCanvas2D(
+  canvas: HTMLCanvasElement,
+  snap: EngineSnapshot,
+  theme: CanvasTheme = "light",
+  dpr = 1,
+): ViewTransform {
   const pal = theme === "dark" ? DARK : LIGHT;
+  const width = canvas.width / dpr;
+  const height = canvas.height / dpr;
+  const t = makeTransform(width, height, snap);
   const ctx = canvas.getContext("2d");
-  if (!ctx) return makeTransform(canvas, snap);
-  const t = makeTransform(canvas, snap);
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (!ctx || width < 1 || height < 1) return t;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = pal.bg;
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  drawGrid(ctx, snap, t, pal);
-  drawSearch(ctx, snap, t, pal);
+  ctx.fillRect(0, 0, width, height);
+  ctx.drawImage(gridLayer(canvas, snap, t, pal, dpr, theme), 0, 0, width, height);
+  if (snap.phase !== "idle") ctx.drawImage(searchLayer(canvas, snap, t, pal, dpr, theme), 0, 0, width, height);
   drawNoFly(ctx, snap, t, pal);
   if (snap.exploration || snap.lidarScan) drawLidar(ctx, snap, t, pal);
 
   for (const agent of snap.agents) {
-    drawPath(ctx, snap, t, agent.trail, "rgba(100,116,139,0.45)", 1.4);
-    drawPath(ctx, snap, t, agent.rawPath, pal.raw, 2, [6, 4]);
-    if (!snap.showRawPath) drawPath(ctx, snap, t, agent.path, agent.color === "#2563eb" ? pal.path : agent.color, 2.8);
+    drawPath(ctx, snap, t, agent.trail, pal.trail, 1.6);
+    drawPath(ctx, snap, t, agent.path, snap.multiAgent ? agent.color : pal.path, 3);
+    // 多机的时空路径不做平滑，原始与执行轨迹相同，不重复叠加。
+    if (snap.showRawPath && !snap.multiAgent) drawPath(ctx, snap, t, agent.rawPath, pal.raw, 1.8, [6, 4]);
   }
 
   if (snap.localDebug?.planner === "dwa") {
     for (const arc of snap.localDebug.arcs) {
       if (arc.points.length < 2) continue;
-      ctx.strokeStyle = arc.winner ? pal.winner : arc.collision ? "rgba(225,29,72,0.18)" : pal.dwa;
+      ctx.strokeStyle = arc.winner ? pal.winner : arc.collision ? pal.collisionArc : pal.dwa;
       ctx.lineWidth = arc.winner ? 2.6 : 1;
       ctx.beginPath();
       const a0 = worldToScreen(t, snap, snap.agents[0].pose.x, snap.agents[0].pose.y);
@@ -415,11 +541,13 @@ export function renderCanvas2D(canvas: HTMLCanvasElement, snap: EngineSnapshot, 
   if (snap.localDebug?.planner === "apf") {
     for (const f of snap.localDebug.forces) {
       const p = worldToScreen(t, snap, f.x, f.y);
-      ctx.strokeStyle = f.kind === "attractive" ? "#2563eb" : f.kind === "repulsive" ? "#e11d48" : "#0f172a";
+      ctx.strokeStyle = f.kind === "attractive" ? "#2563eb" : f.kind === "repulsive" ? pal.nofly : pal.force;
       ctx.lineWidth = f.kind === "total" ? 2.4 : 1.5;
       ctx.beginPath();
       ctx.moveTo(p.x, p.y);
-      ctx.lineTo(p.x + f.fx * 18, p.y - f.fy * 18);
+      const mag = Math.hypot(f.fx, f.fy);
+      const len = Math.min(mag * 18, 90) / Math.max(mag, 1e-6);
+      ctx.lineTo(p.x + f.fx * len, p.y - f.fy * len);
       ctx.stroke();
     }
   }
@@ -438,11 +566,11 @@ export function renderCanvas2D(canvas: HTMLCanvasElement, snap: EngineSnapshot, 
 
   const start = worldToScreen(t, snap, snap.start.x, snap.start.y);
   const goal = worldToScreen(t, snap, snap.goal.x, snap.goal.y);
-  ctx.fillStyle = "#059669";
+  ctx.fillStyle = pal.start;
   ctx.beginPath();
   ctx.arc(start.x, start.y, 7, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = "#d97706";
+  ctx.fillStyle = pal.goal;
   ctx.beginPath();
   ctx.arc(goal.x, goal.y, 7, 0, Math.PI * 2);
   ctx.fill();
@@ -452,7 +580,7 @@ export function renderCanvas2D(canvas: HTMLCanvasElement, snap: EngineSnapshot, 
   ctx.fillText("终点", goal.x + 10, goal.y - 8);
 
   for (const agent of snap.agents) {
-    drawRobot(ctx, snap, t, agent.pose.x, agent.pose.y, agent.pose.theta, agent.radius, agent.color, snap.mode === "uav");
+    drawRobot(ctx, snap, t, agent.pose.x, agent.pose.y, agent.pose.theta, agent.radius, agent.color, snap.mode === "uav", pal);
     if (snap.multiAgent || snap.mode === "uav") {
       const p = worldToScreen(t, snap, agent.pose.x, agent.pose.y);
       ctx.fillStyle = pal.label;
@@ -460,25 +588,8 @@ export function renderCanvas2D(canvas: HTMLCanvasElement, snap: EngineSnapshot, 
     }
   }
 
-  drawWind(ctx, snap, pal, canvas);
-
-  if (snap.rtlAlert) {
-    ctx.fillStyle = "rgba(225, 29, 72, 0.92)";
-    roundRect(ctx, canvas.width / 2 - 210, 16, 420, 36, 10);
-    ctx.fill();
-    ctx.fillStyle = "#fff";
-    ctx.font = "13px ui-sans-serif, system-ui";
-    ctx.fillText(snap.rtlAlert, canvas.width / 2 - 190, 39);
-  }
-
-  if (snap.hoverHint) {
-    ctx.fillStyle = "rgba(225, 29, 72, 0.94)";
-    roundRect(ctx, 12, canvas.height - 44, Math.min(460, canvas.width - 24), 32, 8);
-    ctx.fill();
-    ctx.fillStyle = "#fff";
-    ctx.font = "13px ui-sans-serif, system-ui";
-    ctx.fillText(snap.hoverHint, 22, canvas.height - 23);
-  }
-
+  drawWind(ctx, snap, pal, width);
+  if (snap.rtlAlert) drawBanner(ctx, snap.rtlAlert, width, height, "top");
+  if (snap.hoverHint) drawBanner(ctx, snap.hoverHint, width, height, "bottom");
   return t;
 }

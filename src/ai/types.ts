@@ -33,6 +33,8 @@ export interface AddNoFlyZoneAction {
   y: number;
   width: number;
   height: number;
+  /** 升限（米），缺省时由引擎使用默认值 */
+  ceilingM?: number;
 }
 
 export interface AddMovingObstacleAction {
