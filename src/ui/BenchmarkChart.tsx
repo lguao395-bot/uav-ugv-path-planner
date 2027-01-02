@@ -1,56 +1,39 @@
 import type { BenchmarkRow } from "../core/benchmark";
 import type { MonteCarloRow } from "../core/montecarlo";
 
-interface Props {
-  rows: BenchmarkRow[];
+interface Bar {
+  name: string;
+  length: number;
+  time: number;
 }
 
-interface MonteProps {
-  rows: MonteCarloRow[];
-}
-
-export function BenchmarkChart({ rows }: Props) {
+function Bars({ rows, lengthLabel, timeLabel }: { rows: Bar[]; lengthLabel: string; timeLabel: string }) {
   if (rows.length === 0) return null;
-  const maxLen = Math.max(...rows.map((r) => r.pathLength), 0.1);
-  const maxTime = Math.max(...rows.map((r) => r.computeTimeMs), 0.1);
+  const maxLen = Math.max(...rows.map((r) => r.length), 0.1);
+  const maxTime = Math.max(...rows.map((r) => r.time), 0.1);
   return (
     <div className="chart">
+      <div className="chart-legend">
+        <span className="len">{lengthLabel}</span>
+        <span className="time">{timeLabel}</span>
+      </div>
       {rows.map((row) => (
-        <div className="chart-row" key={row.algorithm}>
-          <span className="chart-label">{row.algorithm}</span>
-          <div className="chart-bars">
-            <div className="bar len" style={{ width: `${(row.pathLength / maxLen) * 100}%` }} title={`长度 ${row.pathLength.toFixed(2)} m`} />
-            <div className="bar time" style={{ width: `${(row.computeTimeMs / maxTime) * 100}%` }} title={`耗时 ${row.computeTimeMs.toFixed(1)} ms`} />
-          </div>
+        <div className="chart-row" key={row.name}>
+          <span className="chart-name">{row.name}</span>
+          <div className="bar len"><i style={{ width: `${(row.length / maxLen) * 100}%` }} /></div>
+          <span className="num">{row.length > 0 ? `${row.length.toFixed(1)} m` : "-"}</span>
+          <div className="bar time"><i style={{ width: `${(row.time / maxTime) * 100}%` }} /></div>
+          <span className="num">{row.time.toFixed(1)} ms</span>
         </div>
       ))}
-      <div className="chart-legend">
-        <span className="len">路径长度</span>
-        <span className="time">计算时间</span>
-      </div>
     </div>
   );
 }
 
-export function MonteCarloChart({ rows }: MonteProps) {
-  if (rows.length === 0) return null;
-  const maxLen = Math.max(...rows.map((r) => r.pathLength.mean), 0.1);
-  const maxTime = Math.max(...rows.map((r) => r.computeTimeMs.mean), 0.1);
-  return (
-    <div className="chart">
-      {rows.map((row) => (
-        <div className="chart-row" key={row.algorithm}>
-          <span className="chart-label">{row.algorithm}</span>
-          <div className="chart-bars">
-            <div className="bar len" style={{ width: `${(row.pathLength.mean / maxLen) * 100}%` }} title={`长度均值 ${row.pathLength.mean.toFixed(2)} m`} />
-            <div className="bar time" style={{ width: `${(row.computeTimeMs.mean / maxTime) * 100}%` }} title={`耗时均值 ${row.computeTimeMs.mean.toFixed(1)} ms`} />
-          </div>
-        </div>
-      ))}
-      <div className="chart-legend">
-        <span className="len">路径长度均值</span>
-        <span className="time">规划耗时均值</span>
-      </div>
-    </div>
-  );
+export function BenchmarkChart({ rows }: { rows: BenchmarkRow[] }) {
+  return <Bars rows={rows.map((r) => ({ name: r.algorithm, length: r.success ? r.pathLength : 0, time: r.computeTimeMs }))} lengthLabel="路径长度" timeLabel="计算时间" />;
+}
+
+export function MonteCarloChart({ rows }: { rows: MonteCarloRow[] }) {
+  return <Bars rows={rows.map((r) => ({ name: r.algorithm, length: r.pathLength.mean, time: r.computeTimeMs.mean }))} lengthLabel="路径长度均值" timeLabel="规划耗时均值" />;
 }

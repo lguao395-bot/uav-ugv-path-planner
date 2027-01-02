@@ -289,7 +289,7 @@ export class SimEngine {
           radius: this.config.robotRadius,
           goal: { ...this.goal },
           priority: 0,
-          color: "#2563eb",
+          color: "#0a8f6a",
           altitude: this.mode === "uav" ? this.uavAltitude : defaultAltitude(this.mode, 0),
           path: [],
           rawPath: [],

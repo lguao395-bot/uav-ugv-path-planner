@@ -191,12 +191,12 @@ function intersection(): Scenario {
   fillRect(grid, 1.0, 7.6, 7.6, 11.0);
   fillRect(grid, 12.4, 7.6, 19.0, 11.0);
   const agents: AgentSpawn[] = [
-    { id: "UAV-1", x: 2.0, y: 5.7, theta: 0, gx: 18.0, gy: 5.7, altitude: 1.6, color: "#22d3ee", priority: 0 },
-    { id: "UAV-2", x: 18.0, y: 6.5, theta: Math.PI, gx: 2.0, gy: 6.5, altitude: 2.2, color: "#f472b6", priority: 1 },
-    { id: "UAV-3", x: 9.4, y: 1.5, theta: Math.PI / 2, gx: 9.4, gy: 10.5, altitude: 1.8, color: "#a3e635", priority: 2 },
-    { id: "UAV-4", x: 10.6, y: 10.5, theta: -Math.PI / 2, gx: 10.6, gy: 1.5, altitude: 2.6, color: "#fbbf24", priority: 3 },
-    { id: "UAV-5", x: 2.2, y: 6.9, theta: 0.1, gx: 17.6, gy: 6.9, altitude: 3.0, color: "#c084fc", priority: 4 },
-    { id: "UAV-6", x: 17.8, y: 5.2, theta: Math.PI, gx: 2.2, gy: 5.2, altitude: 1.4, color: "#fb7185", priority: 5 },
+    { id: "UAV-1", x: 2.0, y: 5.7, theta: 0, gx: 18.0, gy: 5.7, altitude: 1.6, color: "#0a8f6a", priority: 0 },
+    { id: "UAV-2", x: 18.0, y: 6.5, theta: Math.PI, gx: 2.0, gy: 6.5, altitude: 2.2, color: "#d9468f", priority: 1 },
+    { id: "UAV-3", x: 9.4, y: 1.5, theta: Math.PI / 2, gx: 9.4, gy: 10.5, altitude: 1.8, color: "#2f6fde", priority: 2 },
+    { id: "UAV-4", x: 10.6, y: 10.5, theta: -Math.PI / 2, gx: 10.6, gy: 1.5, altitude: 2.6, color: "#b7791f", priority: 3 },
+    { id: "UAV-5", x: 2.2, y: 6.9, theta: 0.1, gx: 17.6, gy: 6.9, altitude: 3.0, color: "#8e5cf7", priority: 4 },
+    { id: "UAV-6", x: 17.8, y: 5.2, theta: Math.PI, gx: 2.2, gy: 5.2, altitude: 1.4, color: "#3f4c57", priority: 5 },
   ];
   return {
     id: "intersection",

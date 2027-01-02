@@ -1,14 +1,39 @@
+import {
+  BookOpen,
+  Box,
+  ChartNoAxesColumn,
+  Eraser,
+  Flag,
+  Gauge,
+  Map as MapIcon,
+  MapPin,
+  Moon,
+  MousePointer2,
+  Move,
+  PenLine,
+  Pause,
+  Play,
+  Route,
+  ShieldAlert,
+  Sparkles,
+  StepForward,
+  Sun,
+  type LucideIcon,
+} from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { runBenchmark, type BenchmarkRow } from "./core/benchmark";
 import { exportMavlinkWaypoints, exportRos2Json, exportWaypointCsv } from "./core/export";
 import { runMonteCarloAsync, type MonteCarloReport } from "./core/montecarlo";
 import type { GlobalPlannerKind, HeuristicKind, LocalPlannerKind } from "./core/types";
 import { UAV_ALTITUDE_LAYERS } from "./core/uav";
-import { renderCanvas2D, screenToWorld, type CanvasTheme, type ViewTransform } from "./render/canvas2d";
+import { legendItems, renderCanvas2D, screenToWorld, type CanvasTheme, type ViewTransform } from "./render/canvas2d";
 import { View3D } from "./render/view3d";
 import { SimEngine, type EditorTool, type SimPhase } from "./sim/engine";
 import { SCENARIOS } from "./sim/scenarios";
 import { AiPanel } from "./ui/AiPanel";
+import { Row, Segmented, Select, Slider, Switch } from "./ui/controls";
+import { ExportMenu } from "./ui/ExportMenu";
+import { ScenarioThumb } from "./ui/ScenarioThumb";
 import { BenchmarkChart, MonteCarloChart } from "./ui/BenchmarkChart";
 import { Guide } from "./ui/Guide";
 import { loadOriginDraft, parseOrigin, saveOriginDraft, type GeoOriginDraft } from "./ui/storage";
@@ -34,6 +59,30 @@ const PHASE_LABEL: Record<SimPhase, string> = {
   paused: "已暂停",
   arrived: "已到达",
 };
+
+type LeftTab = "scene" | "plan" | "edit" | "uav";
+type RightTab = "ai" | "telem" | "bench";
+
+const LEFT_TABS: Array<[LeftTab, string, LucideIcon]> = [
+  ["scene", "场景", MapIcon],
+  ["plan", "规划", Route],
+  ["edit", "编辑", PenLine],
+  ["uav", "约束", ShieldAlert],
+];
+const RIGHT_TABS: Array<[RightTab, string, LucideIcon]> = [
+  ["telem", "遥测", Gauge],
+  ["bench", "压测", ChartNoAxesColumn],
+  ["ai", "AI", Sparkles],
+];
+const TOOLS: Array<[EditorTool, string, LucideIcon]> = [
+  ["select", "选择障碍", MousePointer2],
+  ["draw", "绘制障碍", PenLine],
+  ["erase", "擦除", Eraser],
+  ["obstacle", "动态障碍", Move],
+  ["start", "拖动起点", MapPin],
+  ["goal", "拖动终点", Flag],
+];
+const SPEEDS = ["0.25", "0.5", "1", "2", "4"];
 
 const MAX_DPR = 3;
 const displayDpr = () => Math.min(Math.max(window.devicePixelRatio || 1, 1), MAX_DPR);
@@ -61,7 +110,7 @@ export default function App() {
   const [, setUiTick] = useState(0);
   const [view3d, setView3d] = useState(false);
   const [view3dError, setView3dError] = useState<string | null>(null);
-  const [tool, setTool] = useState<EditorTool>("draw");
+  const [tool, setTool] = useState<EditorTool>("select");
   const [guideOpen, setGuideOpen] = useState(false);
   const [bench, setBench] = useState<BenchmarkRow[]>([]);
   const [monte, setMonte] = useState<MonteCarloReport | null>(null);
@@ -69,8 +118,8 @@ export default function App() {
   const [monteSeed, setMonteSeed] = useState("2026");
   const [brush, setBrush] = useState(0.32);
   const [theme, setTheme] = useState<CanvasTheme>(loadTheme);
-  const [leftTab, setLeftTab] = useState<"scene" | "plan" | "edit" | "uav">("scene");
-  const [rightTab, setRightTab] = useState<"ai" | "telem" | "bench">("telem");
+  const [leftTab, setLeftTab] = useState<LeftTab>("scene");
+  const [rightTab, setRightTab] = useState<RightTab>("telem");
   const [nfzCeiling, setNfzCeiling] = useState(30);
   const [vehicleId, setVehicleId] = useState("");
   const [origin, setOrigin] = useState<GeoOriginDraft>(loadOriginDraft);
@@ -286,7 +335,7 @@ export default function App() {
     const first = agent.path[0];
     const notes = [
       home && Math.hypot(first.x - home.x, first.y - home.y) > 0.5
-        ? `这是从 (${first.x.toFixed(1)}, ${first.y.toFixed(1)}) 出发的途中航段，需要完整任务请先点「规划」再导出`
+        ? `这是从 (${first.x.toFixed(1)}, ${first.y.toFixed(1)}) 出发的途中航段，需要完整任务请先点「规划路径」再导出`
         : "",
       engine.exploration ? "地图尚未完全探明，路径可能穿过未知区域" : "",
       engine.multiAgent ? "航点不含多机时序，不能直接多机同时执行" : "",
@@ -312,7 +361,7 @@ export default function App() {
     if (!agent) return;
     if (!geoOrigin) {
       setLeftTab("uav");
-      engine.statusText = "导出 MAVLink 前请在「约束」页底部填写地图原点的真实经纬度";
+      engine.statusText = "导出 MAVLink 前请在「约束」页填写地图原点的真实经纬度";
       refresh();
       return;
     }
@@ -350,20 +399,20 @@ export default function App() {
     if (!ctx) return;
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = "#0f172a";
+    ctx.fillStyle = "#17191c";
     ctx.font = "20px sans-serif";
     ctx.fillText(`20 次随机图批量压测（种子 ${monte.seed}，RRT* 迭代 ${monte.rrtMaxIterations}）`, 28, 36);
     const maxTime = Math.max(...monte.rows.map((r) => r.computeTimeMs.mean), 0.1);
     monte.rows.forEach((row, i) => {
       const y = 80 + i * 80;
-      ctx.fillStyle = "#475569";
+      ctx.fillStyle = "#5d636b";
       ctx.font = "16px sans-serif";
       ctx.fillText(row.algorithm, 28, y);
-      ctx.fillStyle = "#2563eb";
+      ctx.fillStyle = "#0a8f6a";
       ctx.fillRect(140, y - 18, (row.pathLength.mean / Math.max(...monte.rows.map((r) => r.pathLength.mean), 0.1)) * 520, 14);
-      ctx.fillStyle = "#d97706";
+      ctx.fillStyle = "#e8701a";
       ctx.fillRect(140, y + 4, (row.computeTimeMs.mean / maxTime) * 520, 14);
-      ctx.fillStyle = "#0f172a";
+      ctx.fillStyle = "#17191c";
       ctx.font = "13px ui-monospace, monospace";
       ctx.fillText(`L ${formatMeanStd(row.pathLength.mean, row.pathLength.std)}   T ${formatMeanStd(row.computeTimeMs.mean, row.computeTimeMs.std, 1)} ms`, 680, y);
     });
@@ -373,422 +422,228 @@ export default function App() {
   };
 
 
+  const active = snap.phase === "running" || snap.phase === "searching";
+  const totalSteps = engine.totalSearchSteps();
+  const change = (apply: () => void) => {
+    apply();
+    refresh();
+  };
+
   return (
     <div className="app">
       <header className="topbar">
-        <div>
+        <div className="brand">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M5 18.5C5 11 12 15 12 9.5S19 8 19 5.5" />
+            <circle cx="5" cy="18.5" r="2.5" />
+            <circle cx="19" cy="5.5" r="2.5" />
+          </svg>
           <h1>无人机 / 无人车路径规划与动态避障仿真平台</h1>
-          <p>ROS 2 风格解耦规划内核 · <span role="status">{snap.statusText}</span></p>
         </div>
         <div className="top-actions">
-          <button type="button" className={snap.mode === "ugv" ? "active" : ""} onClick={() => { engine.setMode("ugv"); refresh(); }}>
-            无人车 UGV
-          </button>
-          <button type="button" className={snap.mode === "uav" ? "active" : ""} onClick={() => { engine.setMode("uav"); refresh(); }}>
-            无人机 UAV
-          </button>
-          <button type="button" className={!view3d ? "active" : ""} onClick={() => setView3d(false)}>
-            二维态势
-          </button>
-          <button type="button" className={view3d ? "active" : ""} onClick={() => setView3d(true)}>
-            3D 无人机航迹视角
-          </button>
-          <button type="button" onClick={() => setGuideOpen(true)}>
+          <Segmented
+            label="载具类型"
+            value={snap.mode}
+            options={[["ugv", "无人车"], ["uav", "无人机"]]}
+            onChange={(mode) => change(() => engine.setMode(mode))}
+          />
+          <Segmented
+            label="视图"
+            value={view3d ? "3d" : "2d"}
+            options={[["2d", <><MapIcon size={14} />二维</>], ["3d", <><Box size={14} />三维</>]]}
+            onChange={(v) => setView3d(v === "3d")}
+          />
+          <button type="button" className="btn ghost" onClick={() => setGuideOpen(true)}>
+            <BookOpen size={15} />
             原理与真机衔接
           </button>
-          <button type="button" onClick={() => setTheme((t) => (t === "light" ? "dark" : "light"))}>
-            {theme === "light" ? "深色" : "浅色"}
+          <button type="button" className="btn ghost icon" aria-label={theme === "light" ? "切换到深色" : "切换到浅色"} onClick={() => setTheme((t) => (t === "light" ? "dark" : "light"))}>
+            {theme === "light" ? <Moon size={16} /> : <Sun size={16} />}
           </button>
+          <ExportMenu
+            items={[
+              { name: "MAVLink .waypoints", detail: "QGroundControl 任务，含起飞与返航", disabled: !hasPath, run: exportMavlink },
+              { name: "ROS 2 JSON", detail: "OccupancyGrid 与 Path 消息结构", disabled: !hasPath, run: exportRos2 },
+              { name: "CSV 航点表", detail: "序号、坐标、航向、速度", disabled: !hasPath, run: exportCsv },
+              { name: "画面 PNG", detail: "当前二维或三维视图", run: exportPng },
+              { name: "测试数据 JSON", detail: "算法基准与批量压测结果", run: exportJson },
+            ]}
+          />
         </div>
       </header>
 
       <div className="workspace">
-        <aside className="panel left">
-          <div className="tab-row">
-            {(
-              [
-                ["scene", "场景"],
-                ["plan", "规划"],
-                ["edit", "编辑"],
-                ["uav", "约束"],
-              ] as Array<["scene" | "plan" | "edit" | "uav", string]>
-            ).map(([id, label]) => (
-              <button key={id} type="button" className={leftTab === id ? "active" : ""} onClick={() => setLeftTab(id)}>
+        <aside className="left">
+          <nav className="rail">
+            {LEFT_TABS.map(([id, label, Icon]) => (
+              <button key={id} type="button" aria-pressed={leftTab === id} onClick={() => setLeftTab(id)}>
+                <Icon size={19} strokeWidth={1.7} />
                 {label}
               </button>
             ))}
-          </div>
-
-          {leftTab === "scene" && (
-            <div className="group">
-              <h2>场景预设</h2>
-              <div className="preset-list">
-                {SCENARIOS.map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    className={snap.scenarioId === s.id ? "preset active" : "preset"}
-                    onClick={() => {
-                      engine.loadScenario(s.id);
-                      setBench([]);
-                      refresh();
-                    }}
-                  >
-                    <strong>{s.name}</strong>
-                    <span>{s.blurb}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {leftTab === "plan" && (
-            <div className="group">
-              <h2>规划器</h2>
-              <label>
-                全局算法
-                <select
-                  value={engine.globalPlanner}
-                  onChange={(e) => {
-                    engine.setGlobalPlanner(e.target.value as GlobalPlannerKind);
-                    refresh();
-                  }}
-                >
-                  <option value="astar">A*</option>
-                  <option value="thetastar">Theta* 任意角</option>
-                  <option value="jps">JPS 跳点搜索</option>
-                  <option value="rrtstar">RRT*</option>
-                </select>
-              </label>
-              <label>
-                局部算法
-                <select
-                  value={engine.localPlanner}
-                  onChange={(e) => {
-                    engine.localPlanner = e.target.value as LocalPlannerKind;
-                    refresh();
-                  }}
-                >
-                  <option value="dwa">DWA 动态窗口</option>
-                  <option value="apf">APF 人工势场</option>
-                </select>
-              </label>
-              <label>
-                启发函数
-                <select
-                  value={engine.config.heuristic}
-                  onChange={(e) => {
-                    engine.config.heuristic = e.target.value as HeuristicKind;
-                    refresh();
-                  }}
-                >
-                  <option value="euclidean">欧氏</option>
-                  <option value="manhattan">曼哈顿</option>
-                  <option value="diagonal">对角 Octile</option>
-                </select>
-              </label>
-              <label>
-                启发权重 {engine.config.heuristicWeight.toFixed(2)}
-                <input
-                  type="range"
-                  min={1}
-                  max={2.5}
-                  step={0.05}
-                  value={engine.config.heuristicWeight}
-                  onChange={(e) => {
-                    engine.config.heuristicWeight = Number(e.target.value);
-                    refresh();
-                  }}
-                />
-              </label>
-              <label>
-                RRT* 迭代 {engine.config.rrt.maxIterations}
-                <input
-                  type="range"
-                  min={200}
-                  max={2000}
-                  step={50}
-                  value={engine.config.rrt.maxIterations}
-                  onChange={(e) => {
-                    engine.config.rrt.maxIterations = Number(e.target.value);
-                    refresh();
-                  }}
-                />
-              </label>
-              <label>
-                RRT* 步长 {engine.config.rrt.stepSize.toFixed(2)} m
-                <input
-                  type="range"
-                  min={0.3}
-                  max={1.4}
-                  step={0.05}
-                  value={engine.config.rrt.stepSize}
-                  onChange={(e) => {
-                    engine.config.rrt.stepSize = Number(e.target.value);
-                    refresh();
-                  }}
-                />
-              </label>
-              <label className="check">
-                <input
-                  type="checkbox"
-                  checked={engine.useSmoothing}
-                  onChange={(e) => {
-                    engine.setUseSmoothing(e.target.checked);
-                    refresh();
-                  }}
-                />
-                启用轨迹平滑
-              </label>
-              <label>
-                平滑方法
-                <select
-                  value={engine.config.smooth.method}
-                  onChange={(e) => {
-                    engine.config.smooth.method = e.target.value as "bspline" | "bezier";
-                    engine.setUseSmoothing(engine.useSmoothing);
-                    refresh();
-                  }}
-                >
-                  <option value="bspline">B-Spline</option>
-                  <option value="bezier">三次 Bezier</option>
-                </select>
-              </label>
-              <label className="check">
-                <input
-                  type="checkbox"
-                  checked={engine.showRawPath}
-                  onChange={(e) => {
-                    engine.showRawPath = e.target.checked;
-                    refresh();
-                  }}
-                />
-                叠加显示原始路径（不影响执行）
-              </label>
-              <label className="check">
-                <input
-                  type="checkbox"
-                  checked={engine.multiAgent}
-                  onChange={(e) => {
-                    engine.setMultiAgent(e.target.checked);
-                    refresh();
-                  }}
-                />
-                多机协同（6 机）
-              </label>
-            </div>
-          )}
-
-          {leftTab === "edit" && (
-            <div className="group">
-              <h2>地图编辑</h2>
-              <div className="tool-grid">
-                {(
-                  [
-                    ["draw", "绘制障碍"],
-                    ["erase", "擦除"],
-                    ["start", "拖动起点"],
-                    ["goal", "拖动终点"],
-                    ["obstacle", "动态障碍"],
-                    ["select", "选择障碍"],
-                  ] as Array<[EditorTool, string]>
-                ).map(([id, label]) => (
-                  <button key={id} type="button" className={tool === id ? "active" : ""} onClick={() => setTool(id)}>
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <label>
-                笔刷半径 {brush.toFixed(2)} m
-                <input type="range" min={0.15} max={0.8} step={0.05} value={brush} onChange={(e) => setBrush(Number(e.target.value))} />
-              </label>
-              {tool === "obstacle" && <p className="hint">先点巡逻起点，再点终点，即可添加往返障碍。</p>}
-              {selectedObs && (
-                <div className="obs-edit">
-                  <label>
-                    速度 {(selectedObs.speed ?? 0.6).toFixed(2)} m/s
-                    <input
-                      type="range"
-                      min={0.1}
-                      max={1.6}
-                      step={0.05}
-                      value={selectedObs.speed ?? 0.6}
-                      onChange={(e) => {
-                        selectedObs.speed = Number(e.target.value);
+          </nav>
+          <div className="panel">
+            {leftTab === "scene" && (
+              <section>
+                <h2>场景</h2>
+                <div className="scenes">
+                  {SCENARIOS.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      className="scene"
+                      aria-pressed={snap.scenarioId === s.id}
+                      onClick={() => {
+                        engine.loadScenario(s.id);
+                        setBench([]);
                         refresh();
                       }}
-                    />
-                  </label>
-                  <label>
-                    半径 {selectedObs.radius.toFixed(2)} m
-                    <input
-                      type="range"
-                      min={0.15}
-                      max={0.7}
-                      step={0.05}
-                      value={selectedObs.radius}
-                      onChange={(e) => {
-                        selectedObs.radius = Number(e.target.value);
-                        refresh();
-                      }}
-                    />
-                  </label>
-                </div>
-              )}
-              <div className="row-btns">
-                <button
-                  type="button"
-                  onClick={() => {
-                    engine.clearObstacles();
-                    refresh();
-                  }}
-                >
-                  清空地图
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    engine.resetMap();
-                    refresh();
-                  }}
-                >
-                  重置场景
-                </button>
-              </div>
-            </div>
-          )}
-
-          {leftTab === "uav" && (
-            <div className="group">
-              <h2>探索与无人机约束</h2>
-              <label className="check">
-                <input
-                  type="checkbox"
-                  checked={engine.exploration}
-                  onChange={(e) => {
-                    engine.setExploration(e.target.checked);
-                    refresh();
-                  }}
-                />
-                未知环境探索（虚拟激光雷达）
-              </label>
-              <label>
-                激光雷达量程 {engine.lidarRange.toFixed(1)} m
-                <input
-                  type="range"
-                  min={2}
-                  max={8}
-                  step={0.5}
-                  value={engine.lidarRange}
-                  onChange={(e) => {
-                    engine.setLidarRange(Number(e.target.value));
-                    refresh();
-                  }}
-                />
-              </label>
-              <label>
-                单机高度层{snap.multiAgent ? "（多机时自动分层）" : snap.mode === "ugv" ? "（仅无人机）" : ""}
-                <select
-                  disabled={snap.multiAgent || snap.mode === "ugv"}
-                  value={engine.uavAltitude}
-                  onChange={(e) => {
-                    engine.setUavAltitude(Number(e.target.value));
-                    refresh();
-                  }}
-                >
-                  {UAV_ALTITUDE_LAYERS.map((alt) => (
-                    <option key={alt} value={alt}>
-                      {alt} m
-                    </option>
+                    >
+                      <ScenarioThumb scenario={s} theme={theme} />
+                      {s.name}
+                    </button>
                   ))}
-                </select>
-              </label>
-              <label>
-                侧风速度 {engine.wind.speed.toFixed(1)} m/s
-                <input
-                  type="range"
-                  min={0}
-                  max={4}
-                  step={0.1}
-                  value={engine.wind.speed}
-                  onChange={(e) => {
-                    engine.wind.speed = Number(e.target.value);
-                    refresh();
-                  }}
-                />
-              </label>
-              <label>
-                侧风方向 {engine.wind.directionDeg.toFixed(0)}°
-                <input
-                  type="range"
-                  min={0}
-                  max={359}
-                  step={1}
-                  value={engine.wind.directionDeg}
-                  onChange={(e) => {
-                    engine.wind.directionDeg = Number(e.target.value);
-                    refresh();
-                  }}
-                />
-              </label>
-              <label>
-                低电量返航阈值 {engine.battery.threshold.toFixed(0)}%
-                <input
-                  type="range"
-                  min={10}
-                  max={40}
-                  step={1}
-                  value={engine.battery.threshold}
-                  onChange={(e) => {
-                    engine.battery.threshold = Number(e.target.value);
-                    refresh();
-                  }}
-                />
-              </label>
-              <label>
-                禁飞区升限 {nfzCeiling.toFixed(0)} m
-                <input type="range" min={10} max={40} step={5} value={nfzCeiling} onChange={(e) => setNfzCeiling(Number(e.target.value))} />
-              </label>
-              <button
-                type="button"
-                onClick={() => {
-                  engine.addNoFlyZone(8.2, 4.6, 2.4, 2.2, nfzCeiling);
-                  refresh();
-                }}
-              >
-                添加禁飞区
-              </button>
-              <h2>真机导出原点</h2>
-              <p className="hint">填写地图左下角 (0, 0) 的实测经纬度，MAVLink 航点才会落在正确位置。</p>
-              <label>
-                纬度（°）
-                <input type="text" inputMode="decimal" value={origin.lat} placeholder="例如 31.0251234" onChange={(e) => updateOrigin({ lat: e.target.value })} />
-              </label>
-              <label>
-                经度（°）
-                <input type="text" inputMode="decimal" value={origin.lon} placeholder="例如 121.4331234" onChange={(e) => updateOrigin({ lon: e.target.value })} />
-              </label>
-              <label>
-                地图 x 轴方位角（°，90 为正东）
-                <input type="text" inputMode="decimal" value={origin.bearing} onChange={(e) => updateOrigin({ bearing: e.target.value })} />
-              </label>
-              <p className={geoOrigin ? "hint ok" : "hint"}>{geoOrigin ? "原点有效，可以导出 MAVLink 任务。" : "尚未填写有效原点，MAVLink 导出不可用。"}</p>
-              <p className="hint">多机无人机自动分配 15 / 25 / 35 m 高度层。悬停禁飞区可查看升限。</p>
-            </div>
-          )}
+                </div>
+                <p className="note">{engine.scenario.blurb}</p>
+                <Switch label="多机协同" hint="6 机同时穿越路口" checked={engine.multiAgent} onChange={(on) => change(() => engine.setMultiAgent(on))} />
+              </section>
+            )}
+
+            {leftTab === "plan" && (
+              <>
+                <section>
+                  <h2>算法</h2>
+                  <Select<GlobalPlannerKind>
+                    label="全局规划"
+                    value={engine.globalPlanner}
+                    options={[["astar", "A*"], ["thetastar", "Theta* 任意角"], ["jps", "JPS 跳点搜索"], ["rrtstar", "RRT* 随机采样"]]}
+                    onChange={(v) => change(() => engine.setGlobalPlanner(v))}
+                  />
+                  <Select<LocalPlannerKind>
+                    label="局部避障"
+                    value={engine.localPlanner}
+                    options={[["dwa", "DWA 动态窗口"], ["apf", "APF 人工势场"]]}
+                    onChange={(v) => change(() => { engine.localPlanner = v; })}
+                  />
+                </section>
+                <section>
+                  <h2>轨迹</h2>
+                  <Switch label="轨迹平滑" checked={engine.useSmoothing} onChange={(on) => change(() => engine.setUseSmoothing(on))} />
+                  {engine.useSmoothing && (
+                    <Select<"bspline" | "bezier">
+                      label="平滑方法"
+                      value={engine.config.smooth.method}
+                      options={[["bspline", "B-Spline"], ["bezier", "三次 Bezier"]]}
+                      onChange={(v) =>
+                        change(() => {
+                          engine.config.smooth.method = v;
+                          engine.setUseSmoothing(engine.useSmoothing);
+                        })
+                      }
+                    />
+                  )}
+                  <Switch label="显示原始路径" hint="只影响显示，不影响执行" checked={engine.showRawPath} onChange={(on) => change(() => { engine.showRawPath = on; })} />
+                </section>
+                <section>
+                  <h2>搜索参数</h2>
+                  <Select<HeuristicKind>
+                    label="启发函数"
+                    value={engine.config.heuristic}
+                    options={[["euclidean", "欧氏距离"], ["manhattan", "曼哈顿距离"], ["diagonal", "对角 Octile"]]}
+                    onChange={(v) => change(() => { engine.config.heuristic = v; })}
+                  />
+                  <Slider label="启发权重" display={engine.config.heuristicWeight.toFixed(2)} min={1} max={2.5} step={0.05} value={engine.config.heuristicWeight} onChange={(v) => change(() => { engine.config.heuristicWeight = v; })} />
+                  <Slider label="RRT* 迭代次数" display={`${engine.config.rrt.maxIterations}`} min={200} max={2000} step={50} value={engine.config.rrt.maxIterations} onChange={(v) => change(() => { engine.config.rrt.maxIterations = v; })} />
+                  <Slider label="RRT* 步长" display={`${engine.config.rrt.stepSize.toFixed(2)} m`} min={0.3} max={1.4} step={0.05} value={engine.config.rrt.stepSize} onChange={(v) => change(() => { engine.config.rrt.stepSize = v; })} />
+                </section>
+              </>
+            )}
+
+            {leftTab === "edit" && (
+              <>
+                <section>
+                  <h2>工具</h2>
+                  <div className="tools">
+                    {TOOLS.map(([id, label, Icon]) => (
+                      <button key={id} type="button" aria-pressed={tool === id} onClick={() => setTool(id)}>
+                        <Icon size={16} strokeWidth={1.7} />
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  {(tool === "draw" || tool === "erase") && <Slider label="笔刷半径" display={`${brush.toFixed(2)} m`} min={0.15} max={0.8} step={0.05} value={brush} onChange={setBrush} />}
+                  {tool === "obstacle" && <p className="note">先点巡逻起点，再点终点，即可添加往返障碍。</p>}
+                  {tool === "select" && !selectedObs && <p className="note">点击地图上的动态障碍，可调整它的速度和大小。</p>}
+                </section>
+                {selectedObs && (
+                  <section>
+                    <h2>选中的障碍</h2>
+                    <Slider label="速度" display={`${(selectedObs.speed ?? 0.6).toFixed(2)} m/s`} min={0.1} max={1.6} step={0.05} value={selectedObs.speed ?? 0.6} onChange={(v) => change(() => { selectedObs.speed = v; })} />
+                    <Slider label="半径" display={`${selectedObs.radius.toFixed(2)} m`} min={0.15} max={0.7} step={0.05} value={selectedObs.radius} onChange={(v) => change(() => { selectedObs.radius = v; })} />
+                  </section>
+                )}
+                <section className="btn-row">
+                  <button type="button" className="btn" onClick={() => change(() => engine.resetMap())}>重置场景</button>
+                  <button type="button" className="btn" onClick={() => change(() => engine.clearObstacles())}>清空地图</button>
+                </section>
+              </>
+            )}
+
+            {leftTab === "uav" && (
+              <>
+                <section>
+                  <h2>感知</h2>
+                  <Switch label="未知环境探索" hint="用虚拟激光雷达边走边建图" checked={engine.exploration} onChange={(on) => change(() => engine.setExploration(on))} />
+                  <Slider label="激光雷达量程" display={`${engine.lidarRange.toFixed(1)} m`} min={2} max={8} step={0.5} value={engine.lidarRange} onChange={(v) => change(() => engine.setLidarRange(v))} />
+                </section>
+                <section>
+                  <h2>无人机</h2>
+                  {snap.mode === "ugv" && <p className="note">以下设置在切换到「无人机」后生效。</p>}
+                  <Select
+                    label={snap.multiAgent ? "飞行高度（多机自动分层）" : "飞行高度"}
+                    disabled={snap.multiAgent || snap.mode === "ugv"}
+                    value={`${engine.uavAltitude}`}
+                    options={UAV_ALTITUDE_LAYERS.map((alt): [string, string] => [`${alt}`, `${alt} m`])}
+                    onChange={(v) => change(() => engine.setUavAltitude(Number(v)))}
+                  />
+                  <Slider label="侧风速度" display={`${engine.wind.speed.toFixed(1)} m/s`} min={0} max={4} step={0.1} value={engine.wind.speed} onChange={(v) => change(() => { engine.wind.speed = v; })} />
+                  <Slider label="侧风方向" display={`${engine.wind.directionDeg.toFixed(0)}°`} min={0} max={359} step={1} value={engine.wind.directionDeg} onChange={(v) => change(() => { engine.wind.directionDeg = v; })} />
+                  <Slider label="低电量返航阈值" display={`${engine.battery.threshold.toFixed(0)}%`} min={10} max={40} step={1} value={engine.battery.threshold} onChange={(v) => change(() => { engine.battery.threshold = v; })} />
+                </section>
+                <section>
+                  <h2>禁飞区</h2>
+                  <Slider label="升限" display={`${nfzCeiling} m`} min={10} max={40} step={5} value={nfzCeiling} onChange={setNfzCeiling} />
+                  <button type="button" className="btn wide" onClick={() => change(() => engine.addNoFlyZone(8.2, 4.6, 2.4, 2.2, nfzCeiling))}>添加禁飞区</button>
+                </section>
+                <section>
+                  <h2>真机导出原点</h2>
+                  <p className="note">填写地图左下角 (0, 0) 的实测经纬度，MAVLink 航点才会落在正确位置。</p>
+                  <label className="field">
+                    <span className="field-head">纬度（°）</span>
+                    <input type="text" inputMode="decimal" value={origin.lat} placeholder="例如 31.0251234" onChange={(e) => updateOrigin({ lat: e.target.value })} />
+                  </label>
+                  <label className="field">
+                    <span className="field-head">经度（°）</span>
+                    <input type="text" inputMode="decimal" value={origin.lon} placeholder="例如 121.4331234" onChange={(e) => updateOrigin({ lon: e.target.value })} />
+                  </label>
+                  <label className="field">
+                    <span className="field-head">地图 x 轴方位角（°，90 为正东）</span>
+                    <input type="text" inputMode="decimal" value={origin.bearing} onChange={(e) => updateOrigin({ bearing: e.target.value })} />
+                  </label>
+                  <p className={geoOrigin ? "note ok" : "note"}>{geoOrigin ? "原点有效，可以导出 MAVLink 任务。" : "尚未填写有效原点，暂不能导出 MAVLink。"}</p>
+                </section>
+              </>
+            )}
+          </div>
         </aside>
 
         <main className="stage">
-          {!view3d && (
-            <p className="map-legend">
-              雾: 未知 · 岩灰: 障碍 · 翠绿: 执行轨迹 · 靛蓝虚线: 原始路径 · 天蓝: Open 集 · 薄荷绿: Closed 集 · 琥珀: 动态障碍 · 玫红斜线: 禁飞区 · 青蓝: 激光雷达
-            </p>
-          )}
           <div className="stage-view">
             {!view3d ? (
               <canvas
                 key="map-2d"
                 ref={canvasRef}
+                data-tool={tool}
                 onPointerDown={onPointerDown}
                 onPointerMove={onPointerMove}
                 onPointerUp={onPointerUp}
@@ -798,26 +653,31 @@ export default function App() {
             ) : (
               <canvas key="map-3d" ref={canvas3dRef} />
             )}
-            {view3d && view3dError && <p className="view-error">三维视图不可用：{view3dError}。可切回「二维态势」继续使用。</p>}
+            {view3d && view3dError && <p className="view-error">三维视图不可用：{view3dError}。可切回「二维」继续使用。</p>}
           </div>
+          {!view3d && (
+            <ul className="legend">
+              {legendItems(snap, theme).map(([label, color, shape]) => (
+                <li key={label}>
+                  <i className={shape} style={{ color }} />
+                  {label}
+                </li>
+              ))}
+            </ul>
+          )}
         </main>
 
-        <aside className="panel right">
-          <div className="tab-row">
-            {(
-              [
-                ["telem", "遥测"],
-                ["bench", "压测"],
-                ["ai", "AI"],
-              ] as Array<["ai" | "telem" | "bench", string]>
-            ).map(([id, label]) => (
-              <button key={id} type="button" className={rightTab === id ? "active" : ""} onClick={() => setRightTab(id)}>
+        <aside className="right">
+          <nav className="tabs">
+            {RIGHT_TABS.map(([id, label, Icon]) => (
+              <button key={id} type="button" aria-pressed={rightTab === id} onClick={() => setRightTab(id)}>
+                <Icon size={15} strokeWidth={1.8} />
                 {label}
               </button>
             ))}
-          </div>
+          </nav>
 
-          <div hidden={rightTab !== "ai"}>
+          <div className="panel" hidden={rightTab !== "ai"}>
             <AiPanel
               engine={engine}
               onBenchmark={(rows) => {
@@ -829,235 +689,182 @@ export default function App() {
           </div>
 
           {rightTab === "telem" && (
-            <>
-              {snap.rtlAlert && <p className="rtl-banner">{snap.rtlAlert}</p>}
-              <h2>遥测</h2>
-              <dl className="telemetry">
-                <div>
-                  <dt>载具</dt>
-                  <dd>
-                    {snap.agents.length > 1 ? (
-                      <select aria-label="遥测与导出的载具" value={agent?.id} onChange={(e) => setVehicleId(e.target.value)}>
-                        {snap.agents.map((a) => (
-                          <option key={a.id}>{a.id}</option>
-                        ))}
-                      </select>
-                    ) : (
-                      (agent?.id ?? "-")
-                    )}
-                  </dd>
+            <div className="panel">
+              {snap.rtlAlert && <p className="alert">{snap.rtlAlert}</p>}
+              <section>
+                <div className="vehicle">
+                  {snap.agents.length > 1 ? (
+                    <select aria-label="遥测与导出的载具" value={agent?.id} onChange={(e) => setVehicleId(e.target.value)}>
+                      {snap.agents.map((a) => (
+                        <option key={a.id}>{a.id}</option>
+                      ))}
+                    </select>
+                  ) : (
+                    <strong>{agent?.id ?? "-"}</strong>
+                  )}
+                  <span className="phase" data-phase={snap.phase}>{PHASE_LABEL[snap.phase]}</span>
                 </div>
-                <div>
-                  <dt>位姿 x, y (m), θ (rad)</dt>
-                  <dd>
-                    {agent ? `${agent.pose.x.toFixed(2)}, ${agent.pose.y.toFixed(2)}, ${agent.pose.theta.toFixed(2)}` : "-"}
-                  </dd>
+                <div className="readouts">
+                  <div>
+                    <span>速度</span>
+                    <strong>{(agent?.twist.linearV ?? 0).toFixed(2)}</strong>
+                    <small>m/s</small>
+                  </div>
+                  <div>
+                    <span>时间</span>
+                    <strong>{snap.simTime.toFixed(1)}</strong>
+                    <small>s</small>
+                  </div>
                 </div>
-                <div>
-                  <dt>高度层</dt>
-                  <dd>{snap.mode === "uav" ? snap.agents.map((a) => `${a.id} ${a.altitude.toFixed(0)} m`).join(" · ") : "地面"}</dd>
-                </div>
-                <div>
-                  <dt>/cmd_vel</dt>
-                  <dd>
-                    v={(agent?.twist.linearV ?? 0).toFixed(2)} m/s，ω={(agent?.twist.angularW ?? 0).toFixed(2)} rad/s
-                  </dd>
-                </div>
-                <div>
-                  <dt>电量{snap.agents.length > 1 ? `（按 ${snap.agents[0].id} 估算）` : ""}</dt>
-                  <dd>
-                    {snap.mode === "uav" ? `${snap.battery.percent.toFixed(1)}%` : "地面载具不统计"}
-                    {snap.mode === "uav" && (
-                      <div className="battery-bar">
-                        <span style={{ width: `${Math.max(0, snap.battery.percent)}%` }} />
-                      </div>
-                    )}
-                  </dd>
-                </div>
-                <div>
-                  <dt>侧风</dt>
-                  <dd>
-                    {snap.mode === "uav" ? `${snap.wind.speed.toFixed(1)} m/s，吹向 ${snap.wind.directionDeg.toFixed(0)}°` : "仅无人机生效"}
-                  </dd>
-                </div>
-                <div>
-                  <dt>仿真时间</dt>
-                  <dd>{snap.simTime.toFixed(1)} s</dd>
-                </div>
-                <div>
-                  <dt>重规划</dt>
-                  <dd>{snap.replanCount} 次</dd>
-                </div>
-                <div>
-                  <dt>机间最小距离</dt>
-                  <dd>{snap.agents.length > 1 ? `${snap.minDistance.toFixed(2)} m` : "单机"}</dd>
-                </div>
-                <div>
-                  <dt>碰撞计数</dt>
-                  <dd className={snap.collisions === 0 ? "ok" : "bad"}>{snap.collisions} 次</dd>
-                </div>
-                <div>
-                  <dt>阶段</dt>
-                  <dd>{PHASE_LABEL[snap.phase]}</dd>
-                </div>
-              </dl>
-            </>
+                {snap.mode === "uav" && (
+                  <div className="battery" data-low={snap.battery.percent <= snap.battery.threshold}>
+                    <span>电量{snap.agents.length > 1 ? `（按 ${snap.agents[0].id} 估算）` : ""}</span>
+                    <b>{snap.battery.percent.toFixed(1)}%</b>
+                    <div><i style={{ width: `${Math.max(0, snap.battery.percent)}%` }} /></div>
+                  </div>
+                )}
+              </section>
+              <section>
+                <h2>位姿</h2>
+                <dl>
+                  <Row label="位置 x, y" topic="/odom">{agent ? `${agent.pose.x.toFixed(2)}, ${agent.pose.y.toFixed(2)} m` : "-"}</Row>
+                  <Row label="航向 θ">{(agent?.pose.theta ?? 0).toFixed(2)} rad</Row>
+                  <Row label="角速度 ω" topic="/cmd_vel">{(agent?.twist.angularW ?? 0).toFixed(2)} rad/s</Row>
+                  {snap.mode === "uav" && <Row label="飞行高度">{(agent?.altitude ?? 0).toFixed(0)} m</Row>}
+                  {snap.mode === "uav" && <Row label="侧风">{snap.wind.speed > 0 ? `${snap.wind.speed.toFixed(1)} m/s，吹向 ${snap.wind.directionDeg.toFixed(0)}°` : "无"}</Row>}
+                </dl>
+              </section>
+              <section>
+                <h2>安全</h2>
+                <dl>
+                  <Row label="碰撞" tone={snap.collisions === 0 ? "ok" : "bad"}>{snap.collisions} 次</Row>
+                  <Row label="重规划">{snap.replanCount} 次</Row>
+                  {snap.agents.length > 1 && <Row label="机间最小距离">{snap.minDistance.toFixed(2)} m</Row>}
+                </dl>
+              </section>
+            </div>
           )}
 
           {rightTab === "bench" && (
-            <>
-              <h2>算法基准</h2>
-              <div className="row-btns">
-                <button type="button" className="primary" onClick={runBench}>
-                  一键算法基准
-                </button>
-                <button type="button" className="primary" disabled={monteProgress !== null || seedValue === null} onClick={() => void runMonte()}>
+            <div className="panel">
+              <section>
+                <h2>算法基准</h2>
+                <p className="note">在当前地图和起终点上，逐个运行全部规划算法。</p>
+                <button type="button" className="btn wide" onClick={runBench}>一键算法基准</button>
+                {bench.length > 0 && (
+                  <>
+                    <BenchmarkChart rows={bench} />
+                    <details>
+                      <summary>完整数据</summary>
+                      <div className="table-wrap">
+                        <table>
+                          <thead>
+                            <tr>
+                              <th>算法</th>
+                              <th>长度 m</th>
+                              <th>耗时 ms</th>
+                              <th>扩展/采样</th>
+                              <th>曲率 1/m</th>
+                              <th>间隙 m</th>
+                              <th>成功率</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {bench.map((row) => (
+                              <tr key={row.algorithm}>
+                                <td>{row.algorithm}</td>
+                                <td>{row.success ? row.pathLength.toFixed(2) : "-"}</td>
+                                <td>{row.computeTimeMs.toFixed(1)}</td>
+                                <td>{row.expandedNodes}/{row.samples}</td>
+                                <td>{row.maxCurvature.toFixed(2)}</td>
+                                <td>{row.minClearance.toFixed(2)}</td>
+                                <td>{(row.successRate * 100).toFixed(0)}%</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </details>
+                  </>
+                )}
+              </section>
+              <section>
+                <h2>批量压测</h2>
+                <p className="note">在 20 张随机地图上重复测试，相同种子会得到同一批地图。</p>
+                <label className="field">
+                  <span className="field-head">随机种子</span>
+                  <input type="text" inputMode="numeric" value={monteSeed} onChange={(e) => setMonteSeed(e.target.value)} />
+                </label>
+                {seedValue === null && <p className="note bad">请输入不超过 9 位的非负整数</p>}
+                <button type="button" className="btn wide" disabled={monteProgress !== null || seedValue === null} onClick={() => void runMonte()}>
                   {monteProgress !== null ? `压测中 ${monteProgress}/20` : "20 次随机图批量压测"}
                 </button>
-              </div>
-              <label>
-                随机种子（0–999999999，相同种子可复现同一批地图）
-                <input type="text" inputMode="numeric" value={monteSeed} onChange={(e) => setMonteSeed(e.target.value)} />
-              </label>
-              {seedValue === null && <p className="hint bad">请输入不超过 9 位的非负整数</p>}
-              {bench.length > 0 && (
-                <>
-                  <BenchmarkChart rows={bench} />
-                  <div className="table-wrap">
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>算法</th>
-                          <th>长度 m</th>
-                          <th>耗时 ms</th>
-                          <th>扩展/采样</th>
-                          <th>曲率 1/m</th>
-                          <th>间隙 m</th>
-                          <th>成功率</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {bench.map((row) => (
-                          <tr key={row.algorithm}>
-                            <td>{row.algorithm}</td>
-                            <td>{row.success ? row.pathLength.toFixed(2) : "-"}</td>
-                            <td>{row.computeTimeMs.toFixed(1)}</td>
-                            <td>
-                              {row.expandedNodes}/{row.samples}
-                            </td>
-                            <td>{row.maxCurvature.toFixed(2)}</td>
-                            <td>{row.minClearance.toFixed(2)}</td>
-                            <td>{(row.successRate * 100).toFixed(0)}%</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </>
-              )}
-              {monte && (
-                <>
-                  <h2>蒙特卡洛统计（均值 ± 标准差，种子 {monte.seed}）</h2>
-                  <MonteCarloChart rows={monte.rows} />
-                  <div className="stat-list">
-                    {monte.rows.map((row) => (
-                      <article className="stat-card" key={row.algorithm}>
-                        <strong>
-                          <span>{row.algorithm}</span>
-                          <span>成功率 {(row.successRate * 100).toFixed(0)}%</span>
-                        </strong>
-                        <p>耗时 {formatMeanStd(row.computeTimeMs.mean, row.computeTimeMs.std, 1)} ms</p>
-                        <p>路径长度 {formatMeanStd(row.pathLength.mean, row.pathLength.std)} m</p>
-                        <p>扩展节点 {formatMeanStd(row.expandedNodes.mean, row.expandedNodes.std, 1)}</p>
-                        <p>最大曲率 {formatMeanStd(row.smoothness.mean, row.smoothness.std)} 1/m</p>
-                      </article>
-                    ))}
-                  </div>
-                  <div className="row-btns">
-                    <button type="button" onClick={exportMonteJson}>
-                      导出压测 JSON
-                    </button>
-                    <button type="button" onClick={exportMontePng}>
-                      导出压测 PNG
-                    </button>
-                  </div>
-                </>
-              )}
-            </>
+                {monte && (
+                  <>
+                    <h3>蒙特卡洛统计，种子 {monte.seed}</h3>
+                    <MonteCarloChart rows={monte.rows} />
+                    <details>
+                      <summary>均值 ± 标准差</summary>
+                      <div className="table-wrap">
+                        <table>
+                          <thead>
+                            <tr>
+                              <th>算法</th>
+                              <th>成功率</th>
+                              <th>耗时 ms</th>
+                              <th>长度 m</th>
+                              <th>扩展节点</th>
+                              <th>曲率 1/m</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {monte.rows.map((row) => (
+                              <tr key={row.algorithm}>
+                                <td>{row.algorithm}</td>
+                                <td>{(row.successRate * 100).toFixed(0)}%</td>
+                                <td>{formatMeanStd(row.computeTimeMs.mean, row.computeTimeMs.std, 1)}</td>
+                                <td>{formatMeanStd(row.pathLength.mean, row.pathLength.std)}</td>
+                                <td>{formatMeanStd(row.expandedNodes.mean, row.expandedNodes.std, 1)}</td>
+                                <td>{formatMeanStd(row.smoothness.mean, row.smoothness.std)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </details>
+                    <div className="btn-row">
+                      <button type="button" className="btn" onClick={exportMonteJson}>导出压测 JSON</button>
+                      <button type="button" className="btn" onClick={exportMontePng}>导出压测 PNG</button>
+                    </div>
+                  </>
+                )}
+              </section>
+            </div>
           )}
         </aside>
       </div>
 
-      <footer className="playback">
-        <button
-          type="button"
-          className="primary"
-          onClick={() => {
-            engine.plan(true);
-            refresh();
-          }}
-        >
-          规划
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            engine.play();
-            refresh();
-          }}
-        >
-          播放
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            engine.pause();
-            refresh();
-          }}
-        >
-          暂停
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            engine.stepSearch();
-            refresh();
-          }}
-        >
-          单步
-        </button>
-        <label>
-          速度 {engine.speed.toFixed(2)}x
-          <input
-            type="range"
-            min={0.25}
-            max={4}
-            step={0.25}
-            value={engine.speed}
-            onChange={(e) => {
-              engine.speed = Number(e.target.value);
-              refresh();
-            }}
-          />
-        </label>
-        <button type="button" onClick={exportJson}>
-          导出 JSON
-        </button>
-        <button type="button" onClick={exportPng}>
-          导出 PNG
-        </button>
-        <button type="button" disabled={!hasPath} title={hasPath ? undefined : "请先规划出一条路径"} onClick={exportRos2}>
-          ROS 2 JSON
-        </button>
-        <button type="button" disabled={!hasPath} title={hasPath ? undefined : "请先规划出一条路径"} onClick={exportCsv}>
-          CSV 航点表
-        </button>
-        <button type="button" disabled={!hasPath} title={hasPath ? undefined : "请先规划出一条路径"} onClick={exportMavlink}>
-          MAVLink .waypoints
-        </button>
-        <span className="search-progress">
-          搜索进度 {snap.searchCursor}/{engine.totalSearchSteps() || 0}
-        </span>
+      <footer className="transport">
+        <div className="transport-keys">
+          <button type="button" className="btn primary" onClick={() => change(() => (active ? engine.pause() : engine.play()))}>
+            {active ? <Pause size={16} fill="currentColor" strokeWidth={0} /> : <Play size={16} fill="currentColor" strokeWidth={0} />}
+            {active ? "暂停" : "播放"}
+          </button>
+          <button type="button" className="btn" onClick={() => change(() => engine.plan(true))}>
+            <Route size={15} />
+            规划路径
+          </button>
+          <button type="button" className="btn" onClick={() => change(() => engine.stepSearch())}>
+            <StepForward size={15} />
+            单步
+          </button>
+        </div>
+        <p role="status">{snap.statusText}</p>
+        <div className="search-progress">
+          <span>搜索 {snap.searchCursor}/{totalSteps}</span>
+          <div><i style={{ width: `${totalSteps > 0 ? (snap.searchCursor / totalSteps) * 100 : 0}%` }} /></div>
+        </div>
+        <Segmented label="播放速度" value={`${engine.speed}`} options={SPEEDS.map((v): [string, string] => [v, `${v}×`])} onChange={(v) => change(() => { engine.speed = Number(v); })} />
       </footer>
 
       <Guide open={guideOpen} onClose={() => setGuideOpen(false)} />

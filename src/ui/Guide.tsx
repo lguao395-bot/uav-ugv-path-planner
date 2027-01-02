@@ -26,7 +26,7 @@ const SECTIONS: Array<{ title: string; body: string[] }> = [
     body: [
       "A* 在栅格上搜索：每个格子记录已经走了多远 g，以及到终点的估计 h，优先扩展 f = g + w·h 最小的格子。",
       "欧氏距离最贴近直线；曼哈顿只允许横平竖直时更合适；对角（Octile）匹配八连通网格。权重 w>1 会更快但不保证最短。",
-      "动画里天蓝色是 Open 集（待考察），薄荷绿是 Closed 集（已确定）。面试时可单步讲解为什么会绕开货架。",
+      "动画里深一些的绿色是 Open 集（待考察），浅绿色是 Closed 集（已确定）。面试时可单步讲解为什么会绕开货架。",
     ],
   },
   {
@@ -47,14 +47,14 @@ const SECTIONS: Array<{ title: string; body: string[] }> = [
     title: "轨迹平滑",
     body: [
       "栅格路径有折角，差速车和无人机跟起来会抖。平台用 B 样条或三次 Bezier 把折线修顺。",
-      "平滑后会沿轨迹做碰撞检查；一旦擦到障碍，就退回更保守的折线，避免“好看但撞墙”。勾选「叠加显示原始路径」可同屏对比：翠绿实线是车辆实际跟踪的轨迹，靛蓝虚线是搜索得到的原始路径，叠加只影响显示。",
+      "平滑后会沿轨迹做碰撞检查；一旦擦到障碍，就退回更保守的折线，避免“好看但撞墙”。打开「显示原始路径」可同屏对比：绿色实线是车辆实际跟踪的轨迹，灰色虚线是搜索得到的原始路径，叠加只影响显示。",
     ],
   },
   {
     title: "DWA 局部避障",
     body: [
       "动态窗口法在加速度允许的范围内采样一批 (v, ω)，向前预测一小段圆弧，按朝向、离障距离、速度和贴合全局路径打分，选最高分执行。",
-      "画布上浅青色是候选弧，绿色是胜出弧。若所有弧都会碰撞，控制器如实停车，再从当前位姿重新规划；连续多次仍无法前进时停车并提示人工接管，不会强行前进。",
+      "画布上浅绿色是候选弧，深绿色是胜出弧。若所有弧都会碰撞，控制器如实停车，再从当前位姿重新规划；连续多次仍无法前进时停车并提示人工接管，不会强行前进。",
       "速度指令就是 VelocityCommand { linearV, angularW }，对应 /cmd_vel 的 linear.x 与 angular.z。",
     ],
   },
@@ -111,7 +111,7 @@ export function Guide({ open, onClose }: GuideProps) {
       <aside className="drawer" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="原理与真机衔接">
         <header>
           <h2>原理与真机衔接</h2>
-          <button type="button" onClick={onClose}>
+          <button type="button" className="btn" onClick={onClose}>
             关闭
           </button>
         </header>

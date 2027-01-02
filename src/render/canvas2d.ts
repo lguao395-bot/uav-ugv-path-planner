@@ -1,6 +1,7 @@
-import { cellToWorld, isOccupiedCell, worldHeight, worldWidth } from "../core/grid";
+import { cellToWorld, worldHeight, worldWidth } from "../core/grid";
 import type { SearchStep, SearchTrace } from "../core/types";
 import type { EngineSnapshot } from "../sim/engine";
+import type { Scenario } from "../sim/scenarios";
 
 export interface ViewTransform {
   scale: number;
@@ -14,10 +15,12 @@ export type CanvasTheme = "light" | "dark";
 
 interface Palette {
   bg: string;
-  freeA: string;
-  freeB: string;
+  free: string;
+  gridLine: string;
   obstacle: string;
-  obstacleEdge: string;
+  obstacleSide: string;
+  boundary: string;
+  shade: string;
   fog: string;
   raw: string;
   path: string;
@@ -29,85 +32,116 @@ interface Palette {
   obstacleDyn: string;
   halo: string;
   nofly: string;
+  noflyFill: string;
   lidar: string;
   hit: string;
   label: string;
   hud: string;
   hudText: string;
-  heading: string;
-  force: string;
   trail: string;
   collisionArc: string;
   tree: string;
-  start: string;
-  goal: string;
+  rewire: string;
+  ink: string;
+  paper: string;
 }
 
+// 底图只用中性灰，颜色全部留给数据：绿色是规划，橙色是移动障碍，红色是禁止。
 const LIGHT: Palette = {
-  bg: "#e8eef6",
-  freeA: "#f8fafc",
-  freeB: "#f1f5f9",
-  obstacle: "#334155",
-  obstacleEdge: "#1e293b",
-  fog: "rgba(203, 213, 225, 0.65)",
-  raw: "#818cf8",
-  path: "#059669",
-  open: "rgba(125, 211, 252, 0.38)",
-  closed: "rgba(167, 243, 208, 0.42)",
-  jump: "rgba(45, 212, 191, 0.28)",
-  dwa: "rgba(13, 148, 136, 0.28)",
-  winner: "#059669",
-  obstacleDyn: "#d97706",
-  halo: "rgba(217, 119, 6, 0.18)",
-  nofly: "#e11d48",
-  lidar: "rgba(14, 165, 233, 0.22)",
-  hit: "#0284c7",
-  label: "#0f172a",
-  hud: "rgba(255,255,255,0.88)",
-  hudText: "#334155",
-  heading: "#0f172a",
-  force: "#0f172a",
-  trail: "rgba(100, 116, 139, 0.55)",
-  collisionArc: "rgba(225, 29, 72, 0.18)",
-  tree: "rgba(37, 99, 235, 0.35)",
-  start: "#059669",
-  goal: "#d97706",
+  bg: "#edf2f0",
+  free: "#ffffff",
+  gridLine: "rgba(23, 25, 28, 0.055)",
+  obstacle: "#c9d3cf",
+  obstacleSide: "#94a39d",
+  boundary: "#dbe3e0",
+  shade: "rgba(24, 56, 46, 0.2)",
+  fog: "#dbe2df",
+  raw: "#6f7f79",
+  path: "#0a8f6a",
+  open: "rgba(10, 143, 106, 0.26)",
+  closed: "rgba(10, 143, 106, 0.09)",
+  jump: "rgba(10, 143, 106, 0.2)",
+  dwa: "rgba(10, 143, 106, 0.3)",
+  winner: "#075e46",
+  obstacleDyn: "#e8701a",
+  halo: "rgba(232, 112, 26, 0.16)",
+  nofly: "#d63333",
+  noflyFill: "rgba(214, 51, 51, 0.1)",
+  lidar: "rgba(47, 111, 222, 0.16)",
+  hit: "#2f6fde",
+  label: "#17191c",
+  hud: "rgba(255, 255, 255, 0.92)",
+  hudText: "#5d636b",
+  trail: "rgba(23, 25, 28, 0.34)",
+  collisionArc: "rgba(214, 51, 51, 0.22)",
+  tree: "rgba(10, 143, 106, 0.32)",
+  rewire: "rgba(142, 92, 247, 0.6)",
+  ink: "#17191c",
+  paper: "#ffffff",
 };
 
 const DARK: Palette = {
-  bg: "#070b14",
-  freeA: "#0f1a2e",
-  freeB: "#122036",
-  obstacle: "#64748b",
-  obstacleEdge: "#94a3b8",
-  fog: "rgba(51, 65, 85, 0.72)",
-  raw: "#a5b4fc",
-  path: "#34d399",
-  open: "rgba(56, 189, 248, 0.3)",
-  closed: "rgba(52, 211, 153, 0.26)",
-  jump: "rgba(45, 212, 191, 0.3)",
-  dwa: "rgba(94, 234, 212, 0.3)",
-  winner: "#6ee7b7",
-  obstacleDyn: "#fbbf24",
-  halo: "rgba(251, 191, 36, 0.2)",
-  nofly: "#fb7185",
-  lidar: "rgba(56, 189, 248, 0.2)",
-  hit: "#7dd3fc",
-  label: "#e2e8f0",
-  hud: "rgba(15, 23, 42, 0.86)",
-  hudText: "#cbd5e1",
-  heading: "#f8fafc",
-  force: "#f8fafc",
-  trail: "rgba(148, 163, 184, 0.6)",
-  collisionArc: "rgba(251, 113, 133, 0.24)",
-  tree: "rgba(96, 165, 250, 0.45)",
-  start: "#34d399",
-  goal: "#fbbf24",
+  bg: "#0e1413",
+  free: "#1b2422",
+  gridLine: "rgba(255, 255, 255, 0.045)",
+  obstacle: "#51605a",
+  obstacleSide: "#34403b",
+  boundary: "#2c3733",
+  shade: "rgba(0, 0, 0, 0.45)",
+  fog: "#121917",
+  raw: "#a3a9b1",
+  path: "#2fcf9c",
+  open: "rgba(47, 207, 156, 0.36)",
+  closed: "rgba(47, 207, 156, 0.14)",
+  jump: "rgba(47, 207, 156, 0.26)",
+  dwa: "rgba(120, 228, 194, 0.34)",
+  winner: "#b5f2de",
+  obstacleDyn: "#ff9447",
+  halo: "rgba(255, 148, 71, 0.18)",
+  nofly: "#ff7b7b",
+  noflyFill: "rgba(255, 123, 123, 0.12)",
+  lidar: "rgba(122, 167, 255, 0.15)",
+  hit: "#7aa7ff",
+  label: "#eceef0",
+  hud: "rgba(28, 30, 33, 0.9)",
+  hudText: "#9da3ab",
+  trail: "rgba(255, 255, 255, 0.36)",
+  collisionArc: "rgba(255, 123, 123, 0.26)",
+  tree: "rgba(47, 207, 156, 0.45)",
+  rewire: "rgba(178, 148, 255, 0.7)",
+  ink: "#eceef0",
+  paper: "#17191c",
 };
+
+const FONT = 'Barlow, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif';
+
+type LegendShape = "fill" | "line" | "dash" | "dot";
+
+/** 图例只列当前画面里真正出现的内容。 */
+export function legendItems(snap: EngineSnapshot, theme: CanvasTheme): Array<[string, string, LegendShape]> {
+  const pal = theme === "dark" ? DARK : LIGHT;
+  const items: Array<[string, string, LegendShape]> = [["障碍", pal.obstacle, "fill"]];
+  if (snap.exploration) items.push(["未探明", pal.fog, "fill"], ["激光雷达", pal.hit, "fill"]);
+  if (snap.agents.some((a) => a.path.length > 1)) {
+    if (snap.multiAgent) items.push(["各机轨迹（按颜色区分）", pal.path, "line"]);
+    else {
+      items.push(["执行轨迹", pal.path, "line"]);
+      if (snap.showRawPath) items.push(["原始路径", pal.raw, "dash"]);
+    }
+  }
+  if (snap.phase !== "idle" && snap.traces.length > 0) {
+    if (snap.traces.some((t) => t.algorithm.startsWith("RRT"))) items.push(["采样树", pal.tree, "line"]);
+    else items.push(["Open 集", pal.open, "fill"], ["Closed 集", pal.closed, "fill"]);
+  }
+  if (snap.obstacles.length > 0) items.push(["动态障碍", pal.obstacleDyn, "dot"]);
+  if (snap.noFlyZones.length > 0) items.push(["禁飞区", pal.nofly, "fill"]);
+  return items;
+}
 
 /** width / height 为 CSS 像素；清晰度由 renderCanvas2D 的 dpr 缩放负责。 */
 export function makeTransform(width: number, height: number, snap: EngineSnapshot): ViewTransform {
-  const pad = Math.min(18, width * 0.03);
+  // 左侧和下方要留出坐标数字的位置。
+  const pad = Math.max(24, Math.min(32, width * 0.035));
   const ww = worldWidth(snap.grid);
   const wh = worldHeight(snap.grid);
   const scale = Math.max(1, Math.min((width - pad * 2) / ww, (height - pad * 2) / wh));
@@ -146,53 +180,104 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
   ctx.closePath();
 }
 
+/** 场地围墙占最外两格，画得比建筑轻。 */
+export function isPerimeter(g: EngineSnapshot["grid"], cx: number, cy: number): boolean {
+  return cx < 2 || cy < 2 || cx >= g.width - 2 || cy >= g.height - 2;
+}
+
+/** 障碍画成带侧面的矮块：先整体向下错开画一层深色，再画顶面，不需要逐格描边。 */
 function drawGrid(ctx: CanvasRenderingContext2D, snap: EngineSnapshot, t: ViewTransform, pal: Palette): void {
   const g = snap.grid;
-  for (let cy = 0; cy < g.height; cy++) {
-    for (let cx = 0; cx < g.width; cx++) {
-      const w = cellToWorld(g, cx, cy);
-      const p = worldToScreen(t, snap, w.x - g.resolution / 2, w.y + g.resolution / 2);
-      const s = g.resolution * t.scale;
-      const value = g.data[cy * g.width + cx];
-      if (snap.exploration && value < 0) {
-        ctx.fillStyle = pal.fog;
-        ctx.fillRect(p.x, p.y, s + 0.4, s + 0.4);
-        continue;
-      }
-      if (isOccupiedCell(g, cx, cy) && value >= 50) {
-        ctx.fillStyle = pal.obstacle;
-        ctx.fillRect(p.x, p.y, s + 0.6, s + 0.6);
-        const edge = (nx: number, ny: number) => {
-          if (nx < 0 || ny < 0 || nx >= g.width || ny >= g.height) return true;
-          const nv = g.data[ny * g.width + nx];
-          if (snap.exploration && nv < 0) return true;
-          return nv < 50;
-        };
-        ctx.strokeStyle = pal.obstacleEdge;
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        if (edge(cx, cy + 1)) {
-          ctx.moveTo(p.x, p.y);
-          ctx.lineTo(p.x + s, p.y);
-        }
-        if (edge(cx, cy - 1)) {
-          ctx.moveTo(p.x, p.y + s);
-          ctx.lineTo(p.x + s, p.y + s);
-        }
-        if (edge(cx - 1, cy)) {
-          ctx.moveTo(p.x, p.y);
-          ctx.lineTo(p.x, p.y + s);
-        }
-        if (edge(cx + 1, cy)) {
-          ctx.moveTo(p.x + s, p.y);
-          ctx.lineTo(p.x + s, p.y + s);
-        }
-        ctx.stroke();
-      } else {
-        ctx.fillStyle = (cx + cy) % 2 === 0 ? pal.freeA : pal.freeB;
-        ctx.fillRect(p.x, p.y, s + 0.4, s + 0.4);
+  const s = g.resolution * t.scale;
+  const width = g.width * s;
+  const height = g.height * s;
+  const fillCells = (match: (v: number, cx: number, cy: number) => boolean, color: string, lift = 0) => {
+    ctx.fillStyle = color;
+    for (let cy = 0; cy < g.height; cy++) {
+      for (let cx = 0; cx < g.width; cx++) {
+        if (!match(g.data[cy * g.width + cx], cx, cy)) continue;
+        // 同一行连续的格子合成一条，避免半透明接缝。
+        let end = cx + 1;
+        while (end < g.width && match(g.data[cy * g.width + end], end, cy)) end++;
+        ctx.fillRect(t.ox + cx * s, t.oy + (g.height - 1 - cy) * s + lift, (end - cx) * s, s + 0.5);
+        cx = end;
       }
     }
+  };
+  ctx.fillStyle = pal.free;
+  ctx.fillRect(t.ox, t.oy, width, height);
+
+  // 1 m 网格铺满整个画面，地图不会像一张贴在空白里的图片。
+  ctx.strokeStyle = pal.gridLine;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let x = t.ox % t.scale; x < t.width; x += t.scale) {
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, t.height);
+  }
+  for (let y = t.oy % t.scale; y < t.height; y += t.scale) {
+    ctx.moveTo(0, y);
+    ctx.lineTo(t.width, y);
+  }
+  ctx.stroke();
+
+  if (snap.exploration) fillCells((v) => v < 0, pal.fog);
+  const occupied = (v: number, cx: number, cy: number) => v >= 50 && !isPerimeter(g, cx, cy);
+  fillCells((v, cx, cy) => v >= 50 && isPerimeter(g, cx, cy), pal.boundary);
+  const depth = Math.max(2, t.scale * 0.11);
+  ctx.shadowColor = pal.shade;
+  ctx.shadowBlur = t.scale * 0.5 * (ctx.canvas.width / t.width);
+  ctx.shadowOffsetY = depth * (ctx.canvas.width / t.width);
+  fillCells(occupied, pal.obstacleSide, depth);
+  ctx.shadowColor = "transparent";
+  fillCells(occupied, pal.obstacle);
+
+  ctx.fillStyle = pal.hudText;
+  ctx.font = `500 11px ${FONT}`;
+  ctx.textAlign = "center";
+  for (let x = 0; x <= worldWidth(g); x += 5) ctx.fillText(x === 0 ? "0 m" : `${x}`, t.ox + x * t.scale, t.oy + height + 16);
+  ctx.textAlign = "right";
+  for (let y = 5; y <= worldHeight(g); y += 5) ctx.fillText(`${y}`, t.ox - 7, t.oy + height - y * t.scale + 4);
+  ctx.textAlign = "left";
+}
+
+/** 场景列表的缩略图，直接取自场景数据。 */
+export function renderThumbnail(canvas: HTMLCanvasElement, scenario: Scenario, theme: CanvasTheme): void {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const pal = theme === "dark" ? DARK : LIGHT;
+  const g = scenario.grid;
+  const s = canvas.width / g.width;
+  const scale = s / g.resolution;
+  const at = (x: number, y: number): [number, number] => [x * scale, canvas.height - y * scale];
+  ctx.fillStyle = pal.free;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = pal.obstacle;
+  for (let cy = 2; cy < g.height - 2; cy++) {
+    for (let cx = 2; cx < g.width - 2; cx++) {
+      if (g.data[cy * g.width + cx] >= 50) ctx.fillRect(cx * s, (g.height - 1 - cy) * s, s, s);
+    }
+  }
+  const dot = (x: number, y: number, r: number, color: string) => {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(...at(x, y), r, 0, Math.PI * 2);
+    ctx.fill();
+  };
+  for (const o of scenario.obstacles) dot(o.x, o.y, 7, pal.obstacleDyn);
+  if (!scenario.multiAgent) {
+    dot(scenario.start.x, scenario.start.y, 8, pal.ink);
+    dot(scenario.goal.x, scenario.goal.y, 8, pal.path);
+    return;
+  }
+  ctx.lineWidth = 4;
+  for (const a of scenario.agents) {
+    ctx.strokeStyle = a.color;
+    ctx.beginPath();
+    ctx.moveTo(...at(a.x, a.y));
+    ctx.lineTo(...at(a.gx, a.gy));
+    ctx.stroke();
+    dot(a.x, a.y, 7, a.color);
   }
 }
 
@@ -247,7 +332,7 @@ function drawSteps(ctx: CanvasRenderingContext2D, steps: SearchStep[], from: num
       if (s.x2 === undefined || s.y2 === undefined) continue;
       const a = worldToScreen(t, snap, s.x, s.y);
       const b = worldToScreen(t, snap, s.x2, s.y2);
-      ctx.strokeStyle = s.kind === "rewire" ? pal.goal : pal.tree;
+      ctx.strokeStyle = s.kind === "rewire" ? pal.rewire : pal.tree;
       ctx.lineWidth = s.kind === "rewire" ? 1.6 : 1;
       ctx.beginPath();
       ctx.moveTo(a.x, a.y);
@@ -257,8 +342,8 @@ function drawSteps(ctx: CanvasRenderingContext2D, steps: SearchStep[], from: num
     }
     if (s.kind === "sample") {
       const p = worldToScreen(t, snap, s.x, s.y);
-      ctx.fillStyle = "rgba(217,119,6,0.7)";
-      ctx.fillRect(p.x - 1.5, p.y - 1.5, 3, 3);
+      ctx.fillStyle = pal.tree;
+      ctx.fillRect(p.x - 1, p.y - 1, 2, 2);
       continue;
     }
     if (s.kind !== "open" && s.kind !== "closed" && s.kind !== "jump") continue;
@@ -307,6 +392,8 @@ function drawPath(
   if (path.length < 2) return;
   ctx.strokeStyle = color;
   ctx.lineWidth = width;
+  ctx.lineJoin = "round";
+  ctx.lineCap = dash ? "butt" : "round";
   ctx.setLineDash(dash ?? []);
   ctx.beginPath();
   const p0 = worldToScreen(t, snap, path[0].x, path[0].y);
@@ -317,6 +404,17 @@ function drawPath(
   }
   ctx.stroke();
   ctx.setLineDash([]);
+}
+
+/** 以 (x, y) 为中心的文字标签，自带底色，压在任何内容上都能看清。 */
+function drawTag(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, pal: Palette, color = pal.label): void {
+  ctx.font = `600 12px ${FONT}`;
+  const w = ctx.measureText(text).width + 12;
+  ctx.fillStyle = pal.hud;
+  roundRect(ctx, x - w / 2, y - 10, w, 20, 4);
+  ctx.fill();
+  ctx.fillStyle = color;
+  ctx.fillText(text, x - w / 2 + 6, y + 4);
 }
 
 function drawNoFly(ctx: CanvasRenderingContext2D, snap: EngineSnapshot, t: ViewTransform, pal: Palette): void {
@@ -331,11 +429,12 @@ function drawNoFly(ctx: CanvasRenderingContext2D, snap: EngineSnapshot, t: ViewT
     ctx.beginPath();
     ctx.rect(x, y, w, h);
     ctx.clip();
-    ctx.fillStyle = "rgba(225, 29, 72, 0.12)";
+    ctx.fillStyle = pal.noflyFill;
     ctx.fillRect(x, y, w, h);
     ctx.strokeStyle = pal.nofly;
-    ctx.lineWidth = 1.2;
-    for (let i = -h; i < w + h; i += 8) {
+    ctx.lineWidth = 1;
+    ctx.globalAlpha = 0.45;
+    for (let i = -h; i < w + h; i += 9) {
       ctx.beginPath();
       ctx.moveTo(x + i, y);
       ctx.lineTo(x + i + h, y + h);
@@ -345,14 +444,7 @@ function drawNoFly(ctx: CanvasRenderingContext2D, snap: EngineSnapshot, t: ViewT
     ctx.strokeStyle = pal.nofly;
     ctx.lineWidth = 1.6;
     ctx.strokeRect(x, y, w, h);
-    const label = `禁飞 ≤${zone.ceilingM.toFixed(0)}m`;
-    ctx.font = "11px ui-sans-serif, system-ui";
-    const tw = ctx.measureText(label).width;
-    ctx.fillStyle = pal.hud;
-    roundRect(ctx, x + 4, y + 4, tw + 10, 16, 6);
-    ctx.fill();
-    ctx.fillStyle = pal.nofly;
-    ctx.fillText(label, x + 9, y + 16);
+    drawTag(ctx, `禁飞 ≤ ${zone.ceilingM.toFixed(0)} m`, x + w / 2, y + h / 2, pal, pal.nofly);
   }
 }
 
@@ -369,110 +461,98 @@ function drawLidar(ctx: CanvasRenderingContext2D, snap: EngineSnapshot, t: ViewT
   }
   ctx.closePath();
   ctx.fill();
-  ctx.strokeStyle = pal.lidar;
-  ctx.lineWidth = 1;
-  for (let i = 0; i < scan.rays.length; i += 4) {
+  ctx.fillStyle = pal.hit;
+  for (let i = 0; i < scan.rays.length; i += 2) {
     const ray = scan.rays[i];
+    if (!ray.hit) continue;
     const p = worldToScreen(t, snap, ray.x, ray.y);
-    ctx.beginPath();
-    ctx.moveTo(origin.x, origin.y);
-    ctx.lineTo(p.x, p.y);
-    ctx.stroke();
-    if (ray.hit) {
-      ctx.fillStyle = pal.hit;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, 2.1, 0, Math.PI * 2);
-      ctx.fill();
-    }
+    ctx.fillRect(p.x - 1.5, p.y - 1.5, 3, 3);
   }
 }
 
 function drawWind(ctx: CanvasRenderingContext2D, snap: EngineSnapshot, pal: Palette, width: number): void {
-  if (snap.mode !== "uav") return;
-  const cx = width - 46;
-  const cy = snap.rtlAlert ? 92 : 46;
+  if (snap.mode !== "uav" || snap.wind.speed <= 0) return;
+  const text = `侧风 ${snap.wind.speed.toFixed(1)} m/s`;
+  ctx.font = `600 12px ${FONT}`;
+  const w = ctx.measureText(text).width + 42;
+  const x = width - w - 12;
+  const y = snap.rtlAlert ? 58 : 12;
   ctx.fillStyle = pal.hud;
-  ctx.beginPath();
-  ctx.arc(cx, cy, 28, 0, Math.PI * 2);
+  roundRect(ctx, x, y, w, 30, 6);
   ctx.fill();
-  ctx.strokeStyle = "#94a3b8";
-  ctx.stroke();
-  const rad = (snap.wind.directionDeg * Math.PI) / 180;
-  const len = 8 + Math.min(16, snap.wind.speed * 8);
-  ctx.strokeStyle = "#2563eb";
-  ctx.lineWidth = 2;
+  ctx.fillStyle = pal.label;
+  ctx.fillText(text, x + 32, y + 19);
+  ctx.save();
+  ctx.translate(x + 17, y + 15);
+  ctx.rotate((-snap.wind.directionDeg * Math.PI) / 180);
+  ctx.strokeStyle = pal.label;
+  ctx.lineWidth = 1.8;
+  ctx.lineCap = "round";
   ctx.beginPath();
-  ctx.moveTo(cx, cy);
-  ctx.lineTo(cx + Math.cos(rad) * len, cy - Math.sin(rad) * len);
+  ctx.moveTo(-7, 0);
+  ctx.lineTo(7, 0);
+  ctx.moveTo(3, -4);
+  ctx.lineTo(7, 0);
+  ctx.lineTo(3, 4);
   ctx.stroke();
-  ctx.fillStyle = pal.hudText;
-  ctx.font = "10px ui-sans-serif, system-ui";
-  const wx = cx + Math.cos(rad) * len;
-  const wy = cy - Math.sin(rad) * len;
-  ctx.beginPath();
-  ctx.arc(wx, wy, 3, 0, Math.PI * 2);
-  ctx.fillStyle = "#2563eb";
-  ctx.fill();
-  ctx.fillStyle = pal.hudText;
-  ctx.fillText(`风 ${snap.wind.speed.toFixed(1)} m/s`, cx - 26, cy + 42);
+  ctx.restore();
 }
 
-function drawRobot(
-  ctx: CanvasRenderingContext2D,
-  snap: EngineSnapshot,
-  t: ViewTransform,
-  x: number,
-  y: number,
-  theta: number,
-  radius: number,
-  color: string,
-  uav: boolean,
-  pal: Palette,
-): void {
-  const p = worldToScreen(t, snap, x, y);
-  const r = radius * t.scale;
-  ctx.beginPath();
-  ctx.arc(p.x, p.y, r + 5, 0, Math.PI * 2);
-  ctx.strokeStyle = "rgba(37,99,235,0.35)";
-  ctx.lineWidth = 1.2;
-  ctx.setLineDash([4, 3]);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  if (uav) {
-    ctx.save();
-    ctx.translate(p.x, p.y);
-    ctx.rotate(-theta);
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(-r * 1.3, -r * 1.3);
-    ctx.lineTo(r * 1.3, r * 1.3);
-    ctx.moveTo(-r * 1.3, r * 1.3);
-    ctx.lineTo(r * 1.3, -r * 1.3);
-    ctx.stroke();
+function drawRobot(ctx: CanvasRenderingContext2D, snap: EngineSnapshot, t: ViewTransform, agent: EngineSnapshot["agents"][number], color: string, pal: Palette): void {
+  const p = worldToScreen(t, snap, agent.pose.x, agent.pose.y);
+  const r = Math.max(7, agent.radius * t.scale);
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  ctx.rotate(-agent.pose.theta);
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  if (snap.mode === "uav") {
+    const arm = r * 0.95;
+    // 先用底色描一圈，机体压在轨迹上时轮廓仍然清楚。
+    for (const [stroke, extra] of [[pal.paper, 4], [color, 0]] as const) {
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 2.4 + extra;
+      ctx.beginPath();
+      ctx.moveTo(-arm, -arm);
+      ctx.lineTo(arm, arm);
+      ctx.moveTo(-arm, arm);
+      ctx.lineTo(arm, -arm);
+      ctx.stroke();
+      for (const [x, y] of [[-arm, -arm], [arm, arm], [-arm, arm], [arm, -arm]]) {
+        ctx.beginPath();
+        ctx.arc(x, y, r * 0.5, 0, Math.PI * 2);
+        ctx.lineWidth = 1.8 + extra;
+        ctx.stroke();
+        if (extra === 0) {
+          ctx.fillStyle = pal.paper;
+          ctx.fill();
+        }
+      }
+    }
     ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.arc(0, 0, r * 0.45, 0, Math.PI * 2);
+    roundRect(ctx, -r * 0.55, -r * 0.4, r * 1.25, r * 0.8, r * 0.35);
     ctx.fill();
-    ctx.restore();
   } else {
     ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+    ctx.strokeStyle = pal.paper;
+    ctx.lineWidth = 2.5;
+    roundRect(ctx, -r * 1.15, -r * 0.85, r * 2.3, r * 1.7, r * 0.45);
+    ctx.stroke();
     ctx.fill();
-    ctx.strokeStyle = pal.heading;
-    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = pal.paper;
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(p.x, p.y);
-    ctx.lineTo(p.x + Math.cos(theta) * r * 1.5, p.y - Math.sin(theta) * r * 1.5);
+    ctx.moveTo(r * 0.1, -r * 0.38);
+    ctx.lineTo(r * 0.5, 0);
+    ctx.lineTo(r * 0.1, r * 0.38);
     ctx.stroke();
   }
+  ctx.restore();
 }
 
 /** 底部或顶部提示条：宽度随文字自适应，超宽时按可用宽度换行。 */
 function drawBanner(ctx: CanvasRenderingContext2D, text: string, width: number, height: number, place: "top" | "bottom"): void {
-  ctx.font = "13px ui-sans-serif, system-ui";
+  ctx.font = `500 13px ${FONT}`;
   const maxText = Math.max(60, width - 48);
   const lines: string[] = [];
   let line = "";
@@ -488,8 +568,8 @@ function drawBanner(ctx: CanvasRenderingContext2D, text: string, width: number, 
   const h = lines.length * 18 + 14;
   const x = place === "top" ? (width - w) / 2 : 12;
   const y = place === "top" ? 12 : height - h - 12;
-  ctx.fillStyle = "rgba(190, 18, 60, 0.94)";
-  roundRect(ctx, x, y, w, h, 9);
+  ctx.fillStyle = "rgba(190, 40, 40, 0.95)";
+  roundRect(ctx, x, y, w, h, 6);
   ctx.fill();
   ctx.fillStyle = "#fff";
   lines.forEach((l, i) => ctx.fillText(l, x + 12, y + 20 + i * 18));
@@ -516,10 +596,10 @@ export function renderCanvas2D(
   if (snap.exploration || snap.lidarScan) drawLidar(ctx, snap, t, pal);
 
   for (const agent of snap.agents) {
-    drawPath(ctx, snap, t, agent.trail, pal.trail, 1.6);
-    drawPath(ctx, snap, t, agent.path, snap.multiAgent ? agent.color : pal.path, 3);
+    drawPath(ctx, snap, t, agent.trail, pal.trail, 2);
+    drawPath(ctx, snap, t, agent.path, snap.multiAgent ? agent.color : pal.path, 3.5);
     // 多机的时空路径不做平滑，原始与执行轨迹相同，不重复叠加。
-    if (snap.showRawPath && !snap.multiAgent) drawPath(ctx, snap, t, agent.rawPath, pal.raw, 1.8, [6, 4]);
+    if (snap.showRawPath && !snap.multiAgent) drawPath(ctx, snap, t, agent.rawPath, pal.raw, 1.5, [5, 4]);
   }
 
   if (snap.localDebug?.planner === "dwa") {
@@ -541,7 +621,7 @@ export function renderCanvas2D(
   if (snap.localDebug?.planner === "apf") {
     for (const f of snap.localDebug.forces) {
       const p = worldToScreen(t, snap, f.x, f.y);
-      ctx.strokeStyle = f.kind === "attractive" ? "#2563eb" : f.kind === "repulsive" ? pal.nofly : pal.force;
+      ctx.strokeStyle = f.kind === "attractive" ? pal.path : f.kind === "repulsive" ? pal.nofly : pal.ink;
       ctx.lineWidth = f.kind === "total" ? 2.4 : 1.5;
       ctx.beginPath();
       ctx.moveTo(p.x, p.y);
@@ -564,27 +644,43 @@ export function renderCanvas2D(
     ctx.fill();
   }
 
-  const start = worldToScreen(t, snap, snap.start.x, snap.start.y);
-  const goal = worldToScreen(t, snap, snap.goal.x, snap.goal.y);
-  ctx.fillStyle = pal.start;
-  ctx.beginPath();
-  ctx.arc(start.x, start.y, 7, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = pal.goal;
-  ctx.beginPath();
-  ctx.arc(goal.x, goal.y, 7, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = pal.label;
-  ctx.font = "12px ui-sans-serif, system-ui";
-  ctx.fillText("起点", start.x + 10, start.y + 16);
-  ctx.fillText("终点", goal.x + 10, goal.y - 8);
+  if (!snap.multiAgent) {
+    const start = worldToScreen(t, snap, snap.start.x, snap.start.y);
+    const goal = worldToScreen(t, snap, snap.goal.x, snap.goal.y);
+    for (const [p, color] of [[start, pal.ink], [goal, pal.path]] as const) {
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 8, 0, Math.PI * 2);
+      ctx.fillStyle = pal.paper;
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = color;
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.arc(goal.x, goal.y, 3, 0, Math.PI * 2);
+    ctx.fillStyle = pal.path;
+    ctx.fill();
+    drawTag(ctx, "起点", start.x, start.y + 24, pal);
+    drawTag(ctx, "终点", goal.x, goal.y + 24, pal);
+  }
 
   for (const agent of snap.agents) {
-    drawRobot(ctx, snap, t, agent.pose.x, agent.pose.y, agent.pose.theta, agent.radius, agent.color, snap.mode === "uav", pal);
+    if (snap.multiAgent) {
+      const end = worldToScreen(t, snap, agent.goal.x, agent.goal.y);
+      ctx.beginPath();
+      ctx.arc(end.x, end.y, 4.5, 0, Math.PI * 2);
+      ctx.fillStyle = pal.paper;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = agent.color;
+      ctx.stroke();
+    }
+  }
+  for (const agent of snap.agents) {
+    drawRobot(ctx, snap, t, agent, snap.multiAgent ? agent.color : pal.path, pal);
     if (snap.multiAgent || snap.mode === "uav") {
       const p = worldToScreen(t, snap, agent.pose.x, agent.pose.y);
-      ctx.fillStyle = pal.label;
-      ctx.fillText(snap.mode === "uav" ? `${agent.id} ${agent.altitude.toFixed(0)}m` : agent.id, p.x + 14, p.y - 14);
+      drawTag(ctx, snap.mode === "uav" ? `${agent.id} · ${agent.altitude.toFixed(0)} m` : agent.id, p.x, p.y - 28, pal);
     }
   }
 
