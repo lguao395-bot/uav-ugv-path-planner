@@ -402,7 +402,7 @@ th, td {
   .app { grid-template-rows: auto 1fr auto; }
   .workspace {
     grid-template-columns: 1fr;
-    grid-template-rows: minmax(280px, 46vh) auto auto;
+    grid-template-rows: auto auto auto;
     overflow: auto;
   }
   .stage { order: -1; min-height: 280px; height: 46vh; }
